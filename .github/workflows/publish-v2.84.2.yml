@@ -72,6 +72,17 @@ jobs:
           mkdir -p release-assets
           gh run download "$TEST_RUN" --repo "$GITHUB_REPOSITORY" \
             --name Jitouch-Modern-arm64-test-xcode-27 --dir release-assets
+          # The CI artifact has both build/ and probe.log, so its ZIP may
+          # keep the build/ directory. Resolve exactly one expected file.
+          mapfile -d '' -t candidates < <(find release-assets -type f -name "$APP_ZIP" -print0)
+          if [[ ${#candidates[@]} -ne 1 ]]; then
+            echo "Expected exactly one $APP_ZIP in the validated artifact."
+            find release-assets -type f -print
+            exit 1
+          fi
+          if [[ "${candidates[0]}" != "release-assets/$APP_ZIP" ]]; then
+            mv -- "${candidates[0]}" "release-assets/$APP_ZIP"
+          fi
           cd release-assets
           printf '%s  %s\n' "$ZIP_SHA256" "$APP_ZIP" | sha256sum -c -
           python3 - <<'PY'
