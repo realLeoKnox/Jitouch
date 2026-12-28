@@ -95,8 +95,9 @@ jobs:
               assert p['CFBundleIdentifier'] == 'com.jitouch.JitouchModern'
               assert 'Jitouch Modern.app/Contents/_CodeSignature/CodeResources' in z.namelist()
           PY
-          git archive --format=tar.gz --prefix=Jitouch-Modern-2.84.2/ \
-            -o "$SOURCE_ZIP" "$GITHUB_SHA"
+          # git archive is scoped to its current directory; archive from the root.
+          git -C .. archive --format=tar.gz --prefix=Jitouch-Modern-2.84.2/ \
+            -o "$PWD/$SOURCE_ZIP" "$GITHUB_SHA"
           tar -tzf "$SOURCE_ZIP" > source-files.txt
           grep -Fx 'Jitouch-Modern-2.84.2/LICENSE' source-files.txt
           grep -Fx 'Jitouch-Modern-2.84.2/Makefile' source-files.txt
