@@ -1,22 +1,24 @@
 # Jitouch Modern
 
+**English** · [简体中文](README.zh-CN.md)
+
 **Jitouch for Apple Silicon and current macOS.** Extra multi-touch gestures for
 your MacBook trackpad, Magic Trackpad and Magic Mouse: switch tabs, close
 windows, snap windows left/right, jump between windows, and more.
 
 > **Unofficial community fork.** Based on
 > [JitouchApp/Jitouch](https://github.com/JitouchApp/Jitouch), modified by
-> [kitjub](https://github.com/kitjub) in 2026. Not endorsed by the original
-> authors.
+> [kitjub/Jitouch (Jitouch Modern)](https://github.com/kitjub/Jitouch), with
+> additional compatibility and usability work by [Leo Knox](https://github.com/realLeoKnox).
+> Not endorsed by the original authors.
 
 ![Jitouch Modern trackpad settings](docs/images/settings-trackpad.png)
 
-## Why this fork
+## Inherited from Jitouch Modern
 
-The original Jitouch's last release was in January 2023, and its issue tracker
-has open reports from people whose Jitouch stopped working on Sonoma and Apple
-Silicon Macs. This fork keeps Jitouch's gesture engine and your existing
-settings, and rebuilds the app around it:
+The upstream Jitouch Modern project rebuilt the application around the original
+gesture engine and legacy preferences. The following features are inherited,
+not new features introduced by this downstream fork:
 
 - **Native Apple Silicon app.** One menu-bar app replaces the old Preference
   Pane, so there's nothing to install in System Settings.
@@ -34,36 +36,73 @@ settings, and rebuilds the app around it:
   Jitouch, so your gestures are already set up.
 - **Emergency stop.** Press ⌃⌥⌘⎋ to pause all gestures at any time.
 
-Tested on an M1 Pro MacBook Pro with macOS 26. Built for macOS 13 or later. If
-you try it on another Mac, please
-[open an issue](https://github.com/kitjub/Jitouch/issues) to say how it went.
+Upstream reported testing on an M1 Pro MacBook Pro with macOS 26. The app
+declares macOS 13 as its minimum deployment target; that does not mean every
+macOS version or trackpad has been tested by this fork.
 
 ![Editing a gesture assignment](docs/images/settings-editor.png)
 
-## Fork development: diagnostics, localization and gesture previews
+## What this fork changes (v2.84.2)
 
-The development candidate adds a **Diagnostics** pane that separates system
-permission checks, MultitouchSupport availability/device startup, pointer
-event tap, raw frame counters, recognition, and dispatch. Copy Diagnostics
-exports local counters and status only, not fingers' coordinates, keystrokes,
-file paths, window titles or device identifiers. Dispatch returning is not proof
-of delivery to another app. The existing gesture engine thresholds and legacy
-preference domain are preserved.
+This downstream fork focuses on current macOS compatibility and on making
+Jitouch easier to diagnose and use. The original gesture recognition logic,
+historical default thresholds, raw gesture/action identifiers, and the
+`com.jitouch.Jitouch` preference domain are retained.
 
-Settings and menu labels use native English, Simplified Chinese (zh-Hans) and
-Traditional Chinese (zh-Hant) resources. Change the preferred app language in
-macOS System Settings, or relaunch with a different system language. Raw
-gesture/action identifiers and command data remain unchanged.
+- **Fixed gestures doing nothing on Apple M3 / macOS 27.3.1.** Physical
+  diagnostics showed that the trackpad delivered valid multitouch frames, but
+  the recognizer did not enter its global/trackpad enable gate. The old engine
+  read the backing plist directly while the settings UI used CFPreferences.
+  The engine now loads the same CFPreferences domain, fills only missing
+  historical defaults, and initializes before input starts. Existing custom
+  mappings, disabled flags, explicit empty arrays and revision values are
+  preserved. The precise OS behavior that exposed the defect is not established.
+- **Input recovery and diagnostics.** Correct device startup reporting,
+  trackpad family 110 classification, weak private-framework symbol checks,
+  event-tap retry and device lifecycle handling, plus a live Diagnostics pane.
+  It separates permissions, device/engine state, raw frames, filtering,
+  recognition and action dispatch. Copy Diagnostics exports aggregate counters
+  and status locally, not touch coordinates, contact IDs, keystrokes, window
+  titles or device identifiers.
+- **Native localization.** English, Simplified Chinese (zh-Hans) and
+  Traditional Chinese (zh-Hant); 320 matching localization keys in each.
+  Translated labels do not change stored gesture/action identifiers.
+- **Animated gesture previews.** Restores and embeds the original Jitouch
+  hand animations in the assignment editor, with handedness and Reduce Motion
+  support. Previews do not emit input events.
+- **Regression CI.** Native ARM64 build, signature verification and regression
+  tests on two macOS runner images; targeted preference initialization,
+  recognition diagnostics, localization and preview coverage tests.
 
-The assignment editor reuses the original Jitouch hand animations, respects
-handedness and Reduce Motion, and never creates live input events.
+### Verification (2026-12-28)
+
+| Environment | Evidence | Result |
+| --- | --- | --- |
+| MacBook Air, Apple M3, macOS 27.3.1 (26C91) | Maintainer's physical-device testing of v2.84.2 | **Passed**: maintainer confirmed the candidate worked and approved release. |
+| GitHub Actions ARM64, macOS 27.0.1 (26A434), Xcode 27.1 | Build, ad-hoc signature verification, automated regression | **Passed** |
+| GitHub Actions ARM64, macOS 26.7.3 (25G342), Xcode 26.6 | Build, ad-hoc signature verification, automated regression | **Passed** |
+
+Each CI job passed **345 assertions**, including 36 engine-settings assertions,
+93 gesture preview coverage checks, and 320 localization keys × 3 languages.
+The [validated run](https://github.com/realLeoKnox/Jitouch/actions/runs/52285815621)
+built commit [e4fd8d7](https://github.com/realLeoKnox/Jitouch/commit/e4fd8d7f1fc4a6e88f0d00dbec184cca0232bc99).
+The hosted runners have no physical trackpad; their results are not hardware
+gesture acceptance tests. The maintainer's physical test confirms the reported
+M3 problem is resolved for that device, not an exhaustive matrix of all gestures,
+external devices, sleep/wake scenarios, or older macOS releases.
+
+Apple's MultitouchSupport framework is private and can change in a future macOS
+update. See [diagnostic and acceptance notes](docs/MACOS27-DIAGNOSTICS.md) and
+[release notes](docs/releases/v2.84.2.md). Report fork-specific issues
+[here](https://github.com/realLeoKnox/Jitouch/issues).
 
 ## Install
 
 1. Download `Jitouch-Modern-…-arm64.zip` from the
-   [latest release](https://github.com/kitjub/Jitouch/releases/latest).
+   [latest release](https://github.com/realLeoKnox/Jitouch/releases/latest).
 2. Unzip it and drag **Jitouch Modern** into your **Applications** folder.
-3. Open it. This build isn't notarized by Apple, so the first time macOS says it
+3. Open it. This release is ad-hoc signed, not signed with an Apple Developer ID
+   or notarized by Apple. If macOS says it
    can't verify the app:
    1. Click **Done**.
    2. Open **System Settings › Privacy & Security**, scroll down, and click
@@ -114,5 +153,10 @@ Kollasch. This fork builds on their work.
 Copyright (c) Supasorn Suwajanakorn and Sukolsak Sakshuwong. All rights reserved.
 Modified work copyright (c) Aaron Kollasch. All rights reserved.
 Modified work copyright (c) 2026 kitjub.
+Modified work copyright (c) 2026 Leo Knox.
+
+Downstream modifications are documented above and in the v2.84.2 release notes.
+The corresponding source and build instructions are available with the tagged
+release; source distributions retain the original notices and license.
 
 Licensed under the [GNU General Public License v3.0](LICENSE).

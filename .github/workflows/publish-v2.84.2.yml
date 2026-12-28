@@ -1,0 +1,119 @@
+name: Publish Jitouch Modern v2.84.2
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/publish-v2.84.2.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: jitouch-release-v2.84.2
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'realLeoKnox/Jitouch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v2.84.2
+      TESTED_SHA: e4fd8d7f1fc4a6e88f0d00dbec184cca0232bc99
+      TEST_RUN: '52285815621'
+      ARTIFACT_ID: '18048332067'
+      ZIP_SHA256: 627e395cf4a1d38ccc5d874a4025de942878ca6d5da147eb3fef9ea8c9a08579
+      APP_ZIP: Jitouch-Modern-2.84.2-arm64.zip
+      SOURCE_ZIP: Jitouch-Modern-2.84.2-source.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check source, version and approved candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$TESTED_SHA" "$GITHUB_SHA"
+          git diff --exit-code "$TESTED_SHA" "$GITHUB_SHA" -- . \
+            ':(exclude)README.md' ':(exclude)README.zh-CN.md' \
+            ':(exclude)docs/releases/v2.84.2.md' \
+            ':(exclude).github/workflows/publish-v2.84.2.yml'
+          python3 - <<'PY'
+          import plistlib
+          with open('packaging/Jitouch-Info.plist', 'rb') as f:
+              p = plistlib.load(f)
+          assert p['CFBundleShortVersionString'] == '2.84.2'
+          assert p['CFBundleVersion'] == '28402'
+          assert p['CFBundleIdentifier'] == 'com.jitouch.JitouchModern'
+          PY
+          # The source must not omit submodules.
+          if git ls-files --stage | grep '^160000 '; then
+            echo "Submodule content would need to be included in the source archive."
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TEST_RUN" \
+            | jq -e --arg sha "$TESTED_SHA" '.head_sha == $sha and .status == "completed" and .conclusion == "success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" \
+            | jq -e --arg sha "$TESTED_SHA" --argjson run "$TEST_RUN" \
+              '.name == "Jitouch-Modern-arm64-test-xcode-27" and .expired == false and .workflow_run.head_sha == $sha and .workflow_run.id == $run'
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            echo "Tag already exists. Refuse to replace a release."
+            exit 1
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists. Refuse to replace it."
+            exit 1
+          fi
+      - name: Verify exact tested binary and corresponding source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          gh run download "$TEST_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name Jitouch-Modern-arm64-test-xcode-27 --dir release-assets
+          cd release-assets
+          printf '%s  %s\n' "$ZIP_SHA256" "$APP_ZIP" | sha256sum -c -
+          python3 - <<'PY'
+          import os, zipfile, plistlib
+          with zipfile.ZipFile(os.environ['APP_ZIP']) as z:
+              assert z.testzip() is None
+              p = plistlib.loads(z.read('Jitouch Modern.app/Contents/Info.plist'))
+              assert p['CFBundleShortVersionString'] == '2.84.2'
+              assert p['CFBundleVersion'] == '28402'
+              assert p['CFBundleIdentifier'] == 'com.jitouch.JitouchModern'
+              assert 'Jitouch Modern.app/Contents/_CodeSignature/CodeResources' in z.namelist()
+          PY
+          git archive --format=tar.gz --prefix=Jitouch-Modern-2.84.2/ \
+            -o "$SOURCE_ZIP" "$GITHUB_SHA"
+          tar -tzf "$SOURCE_ZIP" > source-files.txt
+          grep -Fx 'Jitouch-Modern-2.84.2/LICENSE' source-files.txt
+          grep -Fx 'Jitouch-Modern-2.84.2/Makefile' source-files.txt
+          grep -Fx 'Jitouch-Modern-2.84.2/jitouch/Jitouch/Settings.m' source-files.txt
+          sha256sum "$APP_ZIP" "$SOURCE_ZIP" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create draft with checksums and source
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" "release-assets/$APP_ZIP" \
+            "release-assets/$SOURCE_ZIP" release-assets/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Jitouch Modern $TAG" --notes-file docs/releases/v2.84.2.md --draft
+      - name: Verify uploaded bytes and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p verified-assets
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$APP_ZIP" --pattern "$SOURCE_ZIP" --pattern SHA256SUMS.txt \
+            --dir verified-assets
+          cmp release-assets/SHA256SUMS.txt verified-assets/SHA256SUMS.txt
+          (cd verified-assets && sha256sum -c SHA256SUMS.txt)
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json url,tagName,isDraft,isPrerelease,assets \
+            | tee release-result.json
+          jq -e --arg tag "$TAG" '.tagName == $tag and .isDraft == false and .isPrerelease == false and (.assets | length == 3)' release-result.json
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" \
+            | jq -e --arg sha "$GITHUB_SHA" '.object.sha == $sha and .object.type == "commit"'
