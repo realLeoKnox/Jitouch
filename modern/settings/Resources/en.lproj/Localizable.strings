@@ -315,3 +315,9 @@
 "unexpectedContactCount" = "unexpectedContactCount";
 "recognizedLeft" = "recognizedLeft";
 "recognizedRight" = "recognizedRight";
+
+/* Actual recognition engine configuration, not UI defaults. */
+"Engine settings loaded" = "Engine settings loaded";
+"Engine global gestures" = "Engine global gestures";
+"Engine trackpad gestures" = "Engine trackpad gestures";
+"Engine trackpad assignment groups" = "Engine trackpad assignment groups";

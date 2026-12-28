@@ -90,15 +90,9 @@ NSString *const JTEngineStateDidChangeNotification = @"JTEngineStateDidChangeNot
         keyMap[index] = (CGKeyCode)index;
     }
 
+    // Load and initialize missing keys from the same CFPreferences domain
+    // as the UI before any MultitouchSupport callbacks can run.
     [Settings loadSettings];
-    // The old preference pane created the initial settings file.  The modern
-    // app can run without that pane, so it must also own first-run defaults.
-    // Never replace an existing domain: this path is only taken when no usable
-    // settings dictionary was loaded.
-    if (settings == nil || [settings count] == 0) {
-        [Settings createDefaultPlist];
-        [Settings loadSettings];
-    }
     cursorWindow = [[CursorWindow alloc] init];
     _gesture = [[Gesture alloc] init];
 
@@ -125,6 +119,8 @@ NSString *const JTEngineStateDidChangeNotification = @"JTEngineStateDidChangeNot
     if (!_running) {
         [self start];
     } else {
+        [Settings loadSettings];
+        if (!enAll) turnOffGestures();
         [_gesture retryInput];
         [self postStateDidChange];
     }
@@ -139,6 +135,10 @@ NSString *const JTEngineStateDidChangeNotification = @"JTEngineStateDidChangeNot
     snapshot[@"inputMonitoring"] = @(_inputMonitoringGranted);
     snapshot[@"eventPosting"] = @(CGPreflightPostEventAccess());
     snapshot[@"engineRunning"] = @(_running);
+    snapshot[@"engineSettingsLoaded"] = @(settings != nil);
+    snapshot[@"engineGesturesEnabled"] = @(enAll != 0);
+    snapshot[@"engineTrackpadGesturesEnabled"] = @(enTPAll != 0);
+    snapshot[@"engineTrackpadAssignmentGroups"] = @([trackpadMap count]);
     return snapshot;
 }
 

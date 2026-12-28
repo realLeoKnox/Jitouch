@@ -65,3 +65,30 @@ These are aggregate counts, not a raw gesture trace: no touch coordinates,
 contact identifiers, keyboard events, app names or paths are exported.
 Reset only the counters, not the classifier, preferences or other engine
 state. No thresholds or recognition decisions were changed in 2.84.1.
+
+
+## 2.84.2 engine preference initialization
+
+The physical 2.84.1 M3 sample received 1699 raw frames after counter reset
+(151 two-contact and 572 three-or-more); the state histogram and coordinate/ID
+checks were healthy, but **all state- and palm-filtered frame buckets were zero**.
+Both engine recognition thresholds were zero even though the UI reported enabled.
+The state filter is inside `if (enAll && enTPAll)`. These observations identify
+an engine configuration/recognition-gate failure, not a proven private ABI defect.
+
+The legacy engine read a specific backing plist directly, while the modern UI
+used CFPreferences. If the file was missing, stale, or the domain contained only
+some keys, the UI supplied defaults but the C engine flags could stay zero.
+The new startup loads the same exact CFPreferences domain as the UI, fills only
+missing historical defaults, and initializes the merged engine snapshot before
+starting input. Existing values, explicit disabled flags, empty mappings, custom
+commands, and old revision values are preserved. Retry input reloads preferences.
+No recognizer algorithm or historical default threshold has changed.
+
+Diagnostics now show the actual engine settings-loaded flag, global/trackpad
+enable flags, and assignment-group count separately from the UI flags.
+Regression tests use unique isolated preferences domains to exercise fresh and
+partial startups, intentional disable/empty values and custom mappings.
+Physical acceptance: quit the old app, open 2.84.2 without deleting preferences,
+verify both engine flags and positive thresholds, then retry the same One-Fix
+gesture over another app. Confirm actual action and report updated JSON if needed.

@@ -315,3 +315,9 @@
 "unexpectedContactCount" = "接觸數量異常";
 "recognizedLeft" = "已辨識左側輕點";
 "recognizedRight" = "已辨識右側輕點";
+
+/* Actual recognition engine configuration, not UI defaults. */
+"Engine settings loaded" = "引擎設定已載入";
+"Engine global gestures" = "引擎全域手勢已啟用";
+"Engine trackpad gestures" = "引擎觸控板手勢已啟用";
+"Engine trackpad assignment groups" = "引擎觸控板對應群組數";

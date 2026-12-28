@@ -32,6 +32,10 @@ struct DiagnosticsPane: View {
             }
             Section("Input sources") {
                 status("Engine initialized", flag("engineRunning"))
+                status("Engine settings loaded", flag("engineSettingsLoaded"))
+                status("Engine global gestures", flag("engineGesturesEnabled"))
+                status("Engine trackpad gestures", flag("engineTrackpadGesturesEnabled"))
+                LabeledContent("Engine trackpad assignment groups", value: number("engineTrackpadAssignmentGroups"))
                 status("MultitouchSupport symbols", flag("frameworkLinked"))
                 status("Device ID symbol", flag("deviceIDSymbol"))
                 status("Device enumeration", flag("enumeration"))
