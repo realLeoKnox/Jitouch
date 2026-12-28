@@ -106,7 +106,7 @@ static CGEventRef JTShortcutRecorderEventTapCallback(CGEventTapProxy proxy,
         self.selectable = NO;
         self.bordered = YES;
         self.alignment = NSTextAlignmentCenter;
-        self.placeholderString = @"Click, then press a shortcut";
+        self.placeholderString = NSLocalizedString(@"Click, then press a shortcut", nil);
         self.focusRingType = NSFocusRingTypeExterior;
     }
     return self;
@@ -116,7 +116,7 @@ static CGEventRef JTShortcutRecorderEventTapCallback(CGEventTapProxy proxy,
 - (BOOL)becomeFirstResponder {
     BOOL became = [super becomeFirstResponder];
     if (became) {
-        self.stringValue = @"Type shortcut…";
+        self.stringValue = NSLocalizedString(@"Type shortcut…", nil);
         [self startShortcutEventTap];
     }
     return became;

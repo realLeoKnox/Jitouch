@@ -53,6 +53,8 @@ test:
 	@./scripts/test-settings-model.sh
 	@./scripts/test-one-fix-tap-classifier.sh
 	@./scripts/test-one-fix-tap-click-suppression.sh
+	@./scripts/test-gesture-preview.sh
+	@python3 ./scripts/test-localization.py
 
 clean:
 	@BUILD_DIR="$(BUILD_DIR)" ./scripts/build-clt.sh clean

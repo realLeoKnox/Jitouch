@@ -40,6 +40,24 @@ you try it on another Mac, please
 
 ![Editing a gesture assignment](docs/images/settings-editor.png)
 
+## Fork development: diagnostics, localization and gesture previews
+
+The development candidate adds a **Diagnostics** pane that separates system
+permission checks, MultitouchSupport availability/device startup, pointer
+event tap, raw frame counters, recognition, and dispatch. Copy Diagnostics
+exports local counters and status only, not fingers' coordinates, keystrokes,
+file paths, window titles or device identifiers. Dispatch returning is not proof
+of delivery to another app. The existing gesture engine thresholds and legacy
+preference domain are preserved.
+
+Settings and menu labels use native English, Simplified Chinese (zh-Hans) and
+Traditional Chinese (zh-Hant) resources. Change the preferred app language in
+macOS System Settings, or relaunch with a different system language. Raw
+gesture/action identifiers and command data remain unchanged.
+
+The assignment editor reuses the original Jitouch hand animations, respects
+handedness and Reduce Motion, and never creates live input events.
+
 ## Install
 
 1. Download `Jitouch-Modern-…-arm64.zip` from the

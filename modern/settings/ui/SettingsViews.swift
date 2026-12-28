@@ -13,11 +13,11 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .general: return "General"
-        case .trackpad: return "Trackpad"
-        case .magicMouse: return "Magic Mouse"
-        case .drawing: return "Drawing"
-        case .diagnostics: return "Diagnostics"
+        case .general: return jt("General")
+        case .trackpad: return jt("Trackpad")
+        case .magicMouse: return jt("Magic Mouse")
+        case .drawing: return jt("Drawing")
+        case .diagnostics: return jt("Diagnostics")
         }
     }
 
@@ -255,11 +255,11 @@ struct CommittingSlider: View {
             value: Binding(get: { draft ?? value }, set: { draft = $0 }),
             in: range, step: step
         ) {
-            Text(title)
+            Text(jt(title))
         } minimumValueLabel: {
-            Text(minimumLabel).font(.caption).foregroundStyle(.secondary)
+            Text(jt(minimumLabel)).font(.caption).foregroundStyle(.secondary)
         } maximumValueLabel: {
-            Text(maximumLabel).font(.caption).foregroundStyle(.secondary)
+            Text(jt(maximumLabel)).font(.caption).foregroundStyle(.secondary)
         } onEditingChanged: { editing in
             if !editing, let final = draft {
                 commit(final)
@@ -384,8 +384,9 @@ struct AssignmentSections: View {
             var filtered = group
             filtered.assignments = group.assignments.filter {
                 $0.gesture.localizedCaseInsensitiveContains(query) ||
+                    jt($0.gesture).localizedCaseInsensitiveContains(query) ||
                     AssignmentRules.describe(command: $0.command).localizedCaseInsensitiveContains(query) ||
-                    group.application.localizedCaseInsensitiveContains(query)
+                    group.application.localizedCaseInsensitiveContains(query) || jtApp(group.application).localizedCaseInsensitiveContains(query)
             }
             return filtered.assignments.isEmpty ? nil : filtered
         }
@@ -395,7 +396,7 @@ struct AssignmentSections: View {
         let groups = filteredGroups
         if groups.isEmpty {
             Section {
-                Text(search.isEmpty ? "No gestures assigned yet. Click + to add one." : "No matching gestures.")
+                Text(jt(search.isEmpty ? "No gestures assigned yet. Click + to add one." : "No matching gestures."))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 12)
@@ -420,7 +421,7 @@ struct AssignmentSections: View {
         ) { assignment in
             Button("Delete", role: .destructive) { model.delete(assignment, kind: kind) }
         } message: { assignment in
-            Text("\(assignment.application) — \(assignment.gesture)")
+            Text("\(jtApp(assignment.application)) — \(jt(assignment.gesture))")
         }
     }
 }
@@ -439,7 +440,7 @@ struct ApplicationHeader: View {
                     .resizable()
                     .frame(width: 16, height: 16)
             }
-            Text(name)
+            Text(jtApp(name))
         }
     }
 }
@@ -454,11 +455,11 @@ struct AssignmentRow: View {
     private var warning: String? {
         if AssignmentRules.isBlockedByDragProtection(assignment.gesture, kind: kind,
                                                      protectionOn: model.dragProtectionOn) {
-            return "Paused by three-finger drag protection"
+            return jt("Paused by three-finger drag protection")
         }
         if AssignmentRules.requiresAllApplications(assignment.gesture, kind: kind) &&
             assignment.application != allApplicationsName {
-            return "Works only under All Applications"
+            return jt("Works only under All Applications")
         }
         return nil
     }
@@ -469,7 +470,7 @@ struct AssignmentRow: View {
                 .foregroundStyle(assignment.isEnabled ? Color.accentColor : Color.secondary)
                 .frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
-                Text(assignment.gesture)
+                Text(jt(assignment.gesture))
                 if let warning {
                     Label(warning, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)

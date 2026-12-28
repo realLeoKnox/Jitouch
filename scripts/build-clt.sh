@@ -65,6 +65,7 @@ compile_app() {
     # The controller and retained legacy engine use manual reference counting.
     for source in \
         "$repo_root/modern/engine/JTEngineController.m" \
+        "$repo_root/prefpane/GesturePreviewView.m" \
         "$repo_root/jitouch/Jitouch/Gesture.m" \
         "$repo_root/jitouch/Jitouch/JTCloseStrategy.m" \
         "$repo_root/jitouch/Jitouch/CursorWindow.m" \
@@ -125,6 +126,9 @@ compile_app() {
     cp "$repo_root/jitouch/logosmall.png" "$repo_root/jitouch/logosmall@2x.png" "$resources/"
     cp "$repo_root/jitouch/logosmalloff.png" "$repo_root/jitouch/logosmalloff@2x.png" "$resources/"
     cp "$repo_root/jitouch/move.png" "$repo_root/jitouch/resize.png" "$repo_root/jitouch/tab.png" "$resources/"
+    for localization in "$repo_root"/modern/settings/Resources/*.lproj; do
+        cp -R "$localization" "$resources/"
+    done
     # Give personal ad-hoc builds a stable designated requirement.  Without an
     # explicit requirement, codesign falls back to the binary's CDHash, so every
     # rebuild looks like a different application to macOS privacy controls.
@@ -167,6 +171,9 @@ verify_outputs() {
     [[ "$(lipo -archs "$binary")" == arm64 ]] || die "Jitouch Modern executable is not arm64-only"
     [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" == com.jitouch.JitouchModern ]] || die "unexpected bundle identifier"
     plutil -lint "$app/Contents/Info.plist"
+    for language in en zh-Hans zh-Hant; do
+        plutil -lint "$app/Contents/Resources/$language.lproj/Localizable.strings"
+    done
     codesign --verify --deep --strict --verbose=2 "$app"
     codesign -d -r- "$app" 2>&1 | grep -Fq 'designated => identifier "com.jitouch.JitouchModern"' \
         || die "Jitouch Modern does not have the stable designated requirement"

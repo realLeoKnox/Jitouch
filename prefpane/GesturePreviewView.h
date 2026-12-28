@@ -31,10 +31,14 @@ typedef struct {
     NSString *ges;
     int device;
     int lastI;
+    double accumT, accumLen;
+    float lastX, lastY;
 }
 
-- (id)initWithDevice:(int)aDevice;
-- (void)create:(NSString*)gesture forDevice:(int)aDevice;
+- (instancetype)initWithDevice:(int)aDevice NS_SWIFT_NAME(init(device:));
+- (void)create:(NSString*)gesture forDevice:(int)aDevice NS_SWIFT_NAME(create(_:device:));
+- (BOOL)hasPreview;
+- (void)showStaticFrame;
 - (void)startTimer;
 - (void)stopTimer;
 

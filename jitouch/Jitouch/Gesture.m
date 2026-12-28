@@ -1357,7 +1357,7 @@ static void doCommand(NSString *gesture, int device) {
                            }
                     } else {
                         NSAlert *alert = [[NSAlert alloc] init];
-                        [alert setMessageText:[NSString stringWithFormat:@"Can't open the file \"%@\"", openFilePath]];
+                        [alert setMessageText:[NSString stringWithFormat:NSLocalizedString(@"Can't open the file \"%@\"", nil), openFilePath]];
                         //[alert setInformativeText:@""];
                         [alert setAlertStyle:NSWarningAlertStyle];
                         [NSApp activateIgnoringOtherApps:YES];

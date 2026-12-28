@@ -36,11 +36,11 @@ struct DiagnosticsPane: View {
                     let kind = device["kind"] as? String ?? "Unknown"
                     let result = (device["startStatus"] as? NSNumber)?.stringValue ?? "—"
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("\(kind) · Family \(family)")
+                        Text(jtFormat("%@ · Family %@", jt(kind), family))
                         HStack {
-                            Text("Start status: \(result)")
+                            Text(jtFormat("Start status: %@", result))
                             Spacer()
-                            Text((device["running"] as? NSNumber)?.boolValue == true ? "Running" : "Not running")
+                            Text(jt((device["running"] as? NSNumber)?.boolValue == true ? "Running" : "Not running"))
                         }.font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -54,8 +54,8 @@ struct DiagnosticsPane: View {
                 LabeledContent("Magic Mouse contacts", value: number("mouseContacts"))
                 LabeledContent("Pointer events", value: number("pointerEvents"))
                 LabeledContent("Recognized gestures", value: number("recognizedGestures"))
-                LabeledContent("Last recognized gesture", value: (data["lastGesture"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "—")
-                LabeledContent("Action dispatch", value: data["dispatchStatus"] as? String ?? "—")
+                LabeledContent("Last recognized gesture", value: (data["lastGesture"] as? String).flatMap { $0.isEmpty ? nil : jt($0) } ?? "—")
+                LabeledContent("Action dispatch", value: jt(data["dispatchStatus"] as? String ?? "—"))
                 Text("Counters update once per second. Try a configured gesture over another application; Jitouch intentionally skips commands over its own window. Dispatch returned does not prove the target app accepted the action.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -93,8 +93,8 @@ struct DiagnosticsPane: View {
         }
     }
     private func status(_ title: String, _ state: Bool?) -> some View {
-        LabeledContent(title) {
-            Label(state == true ? "Yes" : (state == false ? "No" : "Not checked"),
+        LabeledContent(jt(title)) {
+            Label(jt(state == true ? "Yes" : (state == false ? "No" : "Not checked")),
                   systemImage: state == true ? "checkmark.circle.fill" : (state == false ? "xmark.circle" : "questionmark.circle"))
                 .foregroundStyle(state == true ? Color.green : (state == false ? Color.orange : Color.secondary))
         }

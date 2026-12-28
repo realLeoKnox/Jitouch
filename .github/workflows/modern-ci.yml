@@ -9,7 +9,11 @@ permissions:
   contents: read
 jobs:
   macos-arm64:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -32,11 +36,16 @@ jobs:
           echo "Probe exit code: $rc; VM has no guaranteed physical device"
           echo "This step is informational, not a gesture acceptance test."
           exit 0
-      - name: Package test app
-        run: make release
+      - name: Package previously verified test app
+        run: |
+          app="build/Jitouch Modern.app"
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          archive="build/Jitouch-Modern-$version-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+          shasum -a 256 "$archive"
       - uses: actions/upload-artifact@v4
         with:
-          name: Jitouch-Modern-arm64-test
+          name: Jitouch-Modern-arm64-test-${{ matrix.runner }}
           path: |
             build/Jitouch-Modern-*-arm64.zip
             probe.log

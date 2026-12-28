@@ -7,12 +7,14 @@
 
 #import <Cocoa/Cocoa.h>
 #import "GesturePreviewView.h"
+#import <string.h>
+#import <math.h>
 
 @implementation GesturePreviewView
 
 @synthesize handed, ges;
 
-- (id)initWithDevice:(int)aDevice {
+- (instancetype)initWithDevice:(int)aDevice {
     device = aDevice;
     NSRect frameRect;
     if (device == 0)
@@ -29,12 +31,11 @@ static inline float mylen(float dx, float dy) {
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
+    if (hg.n <= 0) return;
     CGContextRef myContext = [[NSGraphicsContext currentContext] CGContext];
 
     double time = counter*0.02;
-    static double accumT;
-    static double accumLen;
-    static float lastX, lastY;
+
     float w = self.frame.size.width;
     float h = self.frame.size.height;
     float x, y;
@@ -88,7 +89,9 @@ static inline float mylen(float dx, float dy) {
                     lastI = i+1;
                 }
 
-                while (accumLen < realT * hg.fg[i].len) {
+                x = lastX;
+                y = lastY;
+                while (accumLen < realT * hg.fg[i].len && accumT <= 1.01) {
                     float t = accumT;
                     float tt = 1.0f-t;
                     x = tt*tt*tt*hg.fg[i].x[0] + 3*tt*tt*t*hg.fg[i].cpx[0] + 3*tt*t*t*hg.fg[i].cpx[1] + t*t*t*hg.fg[i].x[1];
@@ -135,7 +138,7 @@ static inline float mylen(float dx, float dy) {
         }
     }
 
-    counter++;
+    if (timer != nil) counter++;
     if (time >= hg.t) {
         counter = 0;
         lastI = 0;
@@ -1042,6 +1045,11 @@ static void setFGx(FingerGesture *out, float x1, float y1, float x2, float y2, f
 - (void)create:(NSString*)gesture forDevice:(int)aDevice {
     [self setGes:gesture];
     device = aDevice;
+    memset(&hg, 0, sizeof(hg));
+    counter = 0;
+    lastI = 0;
+    accumT = accumLen = 0;
+    lastX = lastY = 0;
 
     if (device == 0) {
 
@@ -1113,15 +1121,24 @@ static void setFGx(FingerGesture *out, float x1, float y1, float x2, float y2, f
             [self createFourSwipeLeft];
         } else if ([gesture isEqualToString:@"Four-Swipe-Right"]) {
             [self createFourSwipeRight];
+        } else if ([gesture isEqualToString:@"Left-Side Volume Scrub"]) {
+            [self createLeftSideScroll];
+        } else if ([gesture isEqualToString:@"Right-Side Volume Scrub"]) {
+            [self createRightSideScroll];
         } else if ([gesture isEqualToString:@"All Unassigned Gestures"]) {
 
         } else {
-            [self performSelector:NSSelectorFromString([NSString stringWithFormat:@"create%@",
+            // Only use the known drawing/scroll previews from the original
+            // pane; an imported unknown identifier must never invoke arbitrary methods.
+            NSArray *known = @[@"A", @"B", @"C", @"D", @"E", @"F", @"G", @"H", @"I", @"J", @"K", @"L", @"M", @"N", @"O", @"P", @"Q", @"R", @"S", @"T", @"U", @"V", @"W", @"X", @"Y", @"Z", @"Up", @"Down", @"Left", @"Right", @"Left-Right", @"Right-Left", @"Up-Left", @"Up-Right", @"Left-Up", @"Right-Up", @"/ Up", @"/ Down", @"\\ Up", @"\\ Down", @"Left-Side Scroll", @"Right-Side Scroll"];
+            if (![known containsObject:gesture]) { [self setNeedsDisplay:YES]; return; }
+            SEL selector = NSSelectorFromString([NSString stringWithFormat:@"create%@",
             [[[[gesture stringByReplacingOccurrencesOfString:@" " withString:@""]
              stringByReplacingOccurrencesOfString:@"-" withString:@""]
              stringByReplacingOccurrencesOfString:@"/" withString:@"S"]
              stringByReplacingOccurrencesOfString:@"\\" withString:@"BS"]
-            ])];
+            ]);
+            if ([self respondsToSelector:selector]) [self performSelector:selector];
         }
 
     } else {
@@ -1174,6 +1191,27 @@ static void setFGx(FingerGesture *out, float x1, float y1, float x2, float y2, f
 
         }
     }
+    [self setNeedsDisplay:YES];
+}
+
+- (BOOL)hasPreview { return hg.n > 0; }
+
+- (void)showStaticFrame {
+    [self stopTimer];
+    // Select the frame with the greatest number of visible fingers.
+    int best = 0, bestCount = -1;
+    for (int c = 0; c <= (int)(hg.t / 0.02); c++) {
+        double t = c * 0.02;
+        int count = 0;
+        for (int i = 0; i < hg.n; i++) {
+            double start = hg.fg[i].t[2] >= 0 ? hg.fg[i].t[2] : hg.fg[i].t[0];
+            double end = hg.fg[i].t[3] >= 0 ? hg.fg[i].t[3] : hg.fg[i].t[1];
+            if (t >= start && t <= end) count++;
+        }
+        if (count > bestCount) { bestCount = count; best = c; }
+    }
+    counter = best; lastI = 0;
+    [self setNeedsDisplay:YES];
 }
 
 - (void) handleTimer: (NSTimer *) timer {
@@ -1181,14 +1219,22 @@ static void setFGx(FingerGesture *out, float x1, float y1, float x2, float y2, f
 }
 
 - (void)startTimer {
+    if (timer != nil) return;
     timer = [NSTimer scheduledTimerWithTimeInterval:0.0175 target:self selector:@selector(handleTimer:) userInfo:nil repeats:YES];
 }
 
 - (void)stopTimer {
     [timer invalidate];
+    timer = nil;
+}
+
+- (void)viewWillMoveToWindow:(NSWindow *)newWindow {
+    if (newWindow == nil) [self stopTimer];
+    [super viewWillMoveToWindow:newWindow];
 }
 
 - (void)dealloc {
+    [self stopTimer];
     [ges release];
     [super dealloc];
 }

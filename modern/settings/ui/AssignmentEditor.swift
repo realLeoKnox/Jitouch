@@ -136,9 +136,9 @@ struct AssignmentEditor: View {
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(Color.accentColor.gradient))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(isNew ? "New Assignment" : "Edit Assignment")
+                    Text(jt(isNew ? "New Assignment" : "Edit Assignment"))
                         .font(.headline)
-                    Text("\(kind.title) · \(application == .other ? allApplicationsName : application.name)")
+                    Text("\(kind.title) · \(jtApp(application == .other ? allApplicationsName : application.name))")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -150,7 +150,7 @@ struct AssignmentEditor: View {
             Form {
                 Section {
                     Picker("Application", selection: $application) {
-                        Label(allApplicationsName, systemImage: "square.grid.2x2").tag(AppChoice.all)
+                        Label(jt(allApplicationsName), systemImage: "square.grid.2x2").tag(AppChoice.all)
                         Divider()
                         ForEach(applicationOptions, id: \.self) { choice in
                             Text(choice.name).tag(choice)
@@ -161,10 +161,15 @@ struct AssignmentEditor: View {
                     .disabled(!isNew)
                     Picker("Gesture", selection: $gesture) {
                         ForEach(gestureOptions, id: \.self) { name in
-                            Label(name, systemImage: AssignmentRules.symbol(for: name, kind: kind)).tag(name)
+                            Label(jt(name), systemImage: AssignmentRules.symbol(for: name, kind: kind)).tag(name)
                         }
                     }
                     .disabled(requiredAction != nil && !isNew)
+                }
+
+                Section("Gesture preview") {
+                    GestureAnimationPreview(gesture: gesture, kind: kind,
+                        handed: model.integer(kind == .magicMouse ? "MMHanded" : "Handed", default: 0) != 0)
                 }
 
                 Section {
@@ -188,7 +193,7 @@ struct AssignmentEditor: View {
                     case .file:
                         LabeledContent("File") {
                             HStack {
-                                Text(filePath.isEmpty ? "None" : (filePath as NSString).lastPathComponent)
+                                Text(filePath.isEmpty ? jt("None") : (filePath as NSString).lastPathComponent)
                                     .foregroundStyle(filePath.isEmpty ? .secondary : .primary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -230,13 +235,12 @@ struct AssignmentEditor: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(isNew ? "Add" : "Save", action: save)
+                Button(jt(isNew ? "Add" : "Save"), action: save)
                     .keyboardShortcut(.defaultAction)
             }
             .padding(16)
         }
-        .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 500, height: 560)
         .onAppear(perform: loadOriginal)
         .onChange(of: application) { newValue in
             if newValue == .other { chooseOtherApp() }
@@ -250,7 +254,7 @@ struct AssignmentEditor: View {
             Button("Replace", role: .destructive) { commit(replacingDuplicate: true) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("\(application.name) already has an assignment for \(gesture).")
+            Text(jtFormat("%@ already has an assignment for %@.", jtApp(application.name), jt(gesture)))
         }
     }
 
@@ -295,7 +299,7 @@ struct AssignmentEditor: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.application]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.prompt = "Choose App"
+        panel.prompt = jt("Choose App")
         guard panel.runModal() == .OK, let url = panel.url,
               Bundle(url: url)?.bundleIdentifier?.isEmpty == false else {
             application = .all
@@ -332,7 +336,7 @@ struct AssignmentEditor: View {
     }
 
     private func fail(_ message: String) {
-        validationMessage = message
+        validationMessage = jt(message)
     }
 
     private func duplicate() -> Assignment? {

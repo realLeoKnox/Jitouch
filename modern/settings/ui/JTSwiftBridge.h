@@ -5,3 +5,5 @@
 #import "JTShortcutRecorderField.h"
 #import "JTThreeFingerGestureSafety.h"
 #import "JTEngineController.h"
+
+#import "../../../prefpane/GesturePreviewView.h"

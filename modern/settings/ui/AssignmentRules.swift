@@ -1,5 +1,13 @@
 import Foundation
 
+/// Display strings only. Never feed localized values back into the legacy store.
+func jt(_ key: String) -> String { NSLocalizedString(key, comment: "") }
+func jtFormat(_ key: String, _ values: CVarArg...) -> String {
+    String(format: jt(key), locale: Locale.current, arguments: values)
+}
+func jtApp(_ name: String) -> String { name == allApplicationsName ? jt(name) : name }
+
+
 /// The three legacy command collections, each edited on its own settings page.
 enum DeviceKind: String, CaseIterable, Identifiable {
     case trackpad
@@ -18,9 +26,9 @@ enum DeviceKind: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .trackpad: return "Trackpad"
-        case .magicMouse: return "Magic Mouse"
-        case .drawing: return "Drawing"
+        case .trackpad: return jt("Trackpad")
+        case .magicMouse: return jt("Magic Mouse")
+        case .drawing: return jt("Drawing")
         }
     }
 
@@ -128,16 +136,15 @@ enum AssignmentRules {
     }
 
     static func dragConflictMessage(for gesture: String) -> String {
-        "\(gesture) moves or clicks with the same three fingers macOS uses for dragging. " +
-            "Turn off Three-Finger Drag Protection to enable it."
+        jtFormat("%@ moves or clicks with the same three fingers macOS uses for dragging. Turn off Three-Finger Drag Protection to enable it.", jt(gesture))
     }
 
     static func allApplicationsMessage(for gesture: String) -> String {
-        "\(gesture) is a system-wide trackpad control, so it can only be assigned to All Applications."
+        jtFormat("%@ is a system-wide trackpad control, so it can only be assigned to All Applications.", jt(gesture))
     }
 
     static func actionTitle(_ action: String) -> String {
-        action == "-" ? "Do Nothing" : action
+        jt(action == "-" ? "Do Nothing" : action)
     }
 
     static func describe(command: [String: Any]) -> String {
@@ -150,13 +157,13 @@ enum AssignmentRules {
             if flags & CGEventFlags.maskAlternate.rawValue != 0 { text += "⌥" }
             if flags & CGEventFlags.maskShift.rawValue != 0 { text += "⇧" }
             if flags & CGEventFlags.maskCommand.rawValue != 0 { text += "⌘" }
-            return text + "Key \((command["KeyCode"] as? NSNumber)?.intValue ?? 0)"
+            return text + jtFormat("Key %lld", (command["KeyCode"] as? NSNumber)?.int64Value ?? 0)
         }
         if let path = command["OpenFilePath"] as? String {
-            return "Open \((path as NSString).lastPathComponent)"
+            return jtFormat("Open %@", (path as NSString).lastPathComponent)
         }
         if let url = command["OpenURL"] as? String {
-            return "Open \(URL(string: url)?.host ?? url)"
+            return jtFormat("Open %@", URL(string: url)?.host ?? url)
         }
         return actionTitle(command["Command"] as? String ?? "(unknown)")
     }

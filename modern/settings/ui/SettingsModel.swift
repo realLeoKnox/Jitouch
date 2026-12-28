@@ -29,19 +29,19 @@ enum EngineStatus {
 
     var title: String {
         switch self {
-        case .active: return "Gestures are active"
-        case .paused: return "Gestures are paused"
-        case .needsPermission: return "Permission required"
-        case .stopped: return "Gesture engine is stopped"
-        case .degraded: return "Input not ready"
+        case .active: return jt("Gestures are active")
+        case .paused: return jt("Gestures are paused")
+        case .needsPermission: return jt("Permission required")
+        case .stopped: return jt("Gesture engine is stopped")
+        case .degraded: return jt("Input not ready")
         }
     }
 
     var detail: String? {
         switch self {
         case .needsPermission(let detail): return detail
-        case .stopped: return "Check permissions, then retry."
-        case .degraded: return "Open Diagnostics, check input devices and event tap, then retry."
+        case .stopped: return jt("Check permissions, then retry.")
+        case .degraded: return jt("Open Diagnostics, check input devices and event tap, then retry.")
         default: return nil
         }
     }
@@ -148,10 +148,10 @@ final class SettingsModel: ObservableObject {
         let accessibility = engine.accessibilityGranted
         let inputMonitoring = engine.inputMonitoringGranted
         if !accessibility && !inputMonitoring {
-            return .needsPermission("Allow Jitouch Modern in Accessibility and Input Monitoring.")
+            return .needsPermission(jt("Allow Jitouch Modern in Accessibility and Input Monitoring."))
         }
-        if !accessibility { return .needsPermission("Allow Jitouch Modern in Accessibility.") }
-        if !inputMonitoring { return .needsPermission("Allow Jitouch Modern in Input Monitoring.") }
+        if !accessibility { return .needsPermission(jt("Allow Jitouch Modern in Accessibility.")) }
+        if !inputMonitoring { return .needsPermission(jt("Allow Jitouch Modern in Input Monitoring.")) }
         if !engine.isRunning { return .stopped }
         let devices = snapshot["devices"] as? [[String: Any]] ?? []
         let someRunning = devices.contains { ($0["running"] as? NSNumber)?.boolValue == true }
@@ -224,7 +224,7 @@ final class SettingsModel: ObservableObject {
                     try SMAppService.mainApp.unregister()
                 }
             } catch {
-                self.errorMessage = "Couldn't change Open at Login: \(error.localizedDescription)"
+                self.errorMessage = jtFormat("Couldn't change Open at Login: %@", error.localizedDescription)
             }
             self.objectWillChange.send()
         })
