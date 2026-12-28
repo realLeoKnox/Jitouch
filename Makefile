@@ -55,6 +55,7 @@ test:
 	@./scripts/test-one-fix-tap-click-suppression.sh
 	@./scripts/test-gesture-preview.sh
 	@python3 ./scripts/test-localization.py
+	@./scripts/test-recognition-diagnostics.sh
 
 clean:
 	@BUILD_DIR="$(BUILD_DIR)" ./scripts/build-clt.sh clean

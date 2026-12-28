@@ -42,3 +42,26 @@ virtual machines. No physical trackpad or actual user TCC grant is implied.
 - Continuous manipulations (e.g. volume scrub) can use direct engine paths
   instead of the discrete command dispatcher; their frames are visible but
   the last discrete gesture/action is not a delivery receipt.
+
+## 2.84.1 targeted recognition trace
+
+For family 110 (observed on the M3 MacBook Air), 2.84.0 received 4416
+trackpad frames and 1349 pointer events, reported all required permissions,
+a running device and startStatus 0, but zero recognized gestures. That
+narrows the problem to the recognition path, not startup. The exact
+rejection reason still needs evidence.
+
+1. Open Settings → Diagnostics → Reset recognition counters.
+2. Over a harmless app (not Jitouch) hold the middle finger still for at
+   least 0.3 seconds, tap the left/index finger lightly, leaving the middle
+   finger down. Release both, then repeat three times near the center.
+3. Copy diagnostics. There is no need to change the sensitivity or reset
+   preferences. The new recognitionDetails section shows raw versus
+   state-filtered and palm-filtered contact frame counts; touch state
+   buckets 0–7 and unknown; invalid data/ID and gate counts; One-Fix
+   acceptance/rejection counts and last outcome.
+
+These are aggregate counts, not a raw gesture trace: no touch coordinates,
+contact identifiers, keyboard events, app names or paths are exported.
+Reset only the counters, not the classifier, preferences or other engine
+state. No thresholds or recognition decisions were changed in 2.84.1.

@@ -13,6 +13,12 @@ struct DiagnosticsPane: View {
     private func number(_ key: String) -> String { (data[key] as? NSNumber)?.stringValue ?? "—" }
     private var devices: [[String: Any]] { data["devices"] as? [[String: Any]] ?? [] }
 
+    private var detail: [String: Any] { data["recognitionDetails"] as? [String: Any] ?? [:] }
+    private func twoFingerFrames(_ key: String) -> String {
+        let counts = detail[key] as? [NSNumber] ?? []
+        return counts.count > 2 ? counts[2].stringValue : "—"
+    }
+
     var body: some View {
         Form {
             Section("Permissions") {
@@ -58,6 +64,20 @@ struct DiagnosticsPane: View {
                 LabeledContent("Action dispatch", value: jt(data["dispatchStatus"] as? String ?? "—"))
                 Text("Counters update once per second. Try a configured gesture over another application; Jitouch intentionally skips commands over its own window. Dispatch returned does not prove the target app accepted the action.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            if !detail.isEmpty {
+                Section("Recognition trace") {
+                    LabeledContent("Raw two-contact frames", value: twoFingerFrames("rawFrames"))
+                    LabeledContent("Two-contact frames after state filter", value: twoFingerFrames("afterStateFilter"))
+                    LabeledContent("Two-contact frames after palm filter", value: twoFingerFrames("afterPalmFilter"))
+                    LabeledContent("One-Fix last outcome", value: jt(detail["lastOneFixOutcome"] as? String ?? "none"))
+                    Button("Reset recognition counters") {
+                        model.engine.resetRecognitionDiagnostics()
+                        refresh()
+                    }
+                    Text("Reset counters, then try the same gesture three times over another app and copy diagnostics. This does not reset gestures or settings.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section {
                 HStack {

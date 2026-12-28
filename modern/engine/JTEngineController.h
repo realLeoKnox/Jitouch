@@ -14,6 +14,7 @@ extern NSString *const JTEngineStateDidChangeNotification;
 @property(nonatomic, readonly) BOOL inputMonitoringGranted;
 
 - (NSDictionary *)diagnosticSnapshot;
+- (void)resetRecognitionDiagnostics;
 - (void)start;
 - (void)retryAfterPermissionChange;
 - (void)reload;

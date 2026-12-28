@@ -15,6 +15,7 @@
 - (void)retryInput;
 - (void)shutdown;
 - (NSDictionary *)diagnosticSnapshot;
+- (void)resetRecognitionDiagnostics;
 
 @end
 

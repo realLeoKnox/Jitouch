@@ -26,6 +26,7 @@
 #import "JTEdgeVolumeScrubPolicy.h"
 #import "JTKeyboardEvent.h"
 #import "JTOneFixTapClassifier.h"
+#import "JTRecognitionDiagnostics.h"
 #import "JTOneFixTapClickSuppression.h"
 #import "JTPreviousWindowPolicy.h"
 #import "JTShortcutDispatchPolicy.h"
@@ -51,6 +52,7 @@ static const int builtinTrackpadFamilyIDs[] = {
     104,
     105, // macbook with touch bar, m1 pro mbp
     108, // built-in trackpad observed on M1 Pro with macOS 26
+    110, // built-in trackpad observed on MacBook Air M3, macOS 27.3.1
     113, // m2 mbp with touch bar
 };
 static const int magicMouseFamilyIDs[] = {
@@ -157,6 +159,52 @@ static BOOL enumerationSucceeded;
 static _Atomic(uint_fast64_t) trackpadFrames, mouseFrames, pointerEvents, recognizedGestures;
 static _Atomic(int) lastTrackpadContacts, lastMouseContacts;
 static NSString *lastGesture, *lastDispatchStatus;
+static JTRecognitionDiagnostics recognitionDiagnostics;
+
+static NSString *const fixDiagnosticNames[JTFixReasonCount] = {
+    @"holdEntered", @"pairFrames", @"pairAccepted", @"restTooShort",
+    @"drawingDistance", @"pairTooFar", @"sizeBelowThreshold", @"heldContactMissing",
+    @"invalidClassifierGeometry", @"contactReplaced", @"heldContactMoved", @"tapContactMoved",
+    @"tapTooLong", @"wrongContactReleased", @"ambiguousDirection", @"unexpectedContactCount",
+    @"recognizedLeft", @"recognizedRight"
+};
+static NSString *const frameDiagnosticNames[JTFrameDiagnosticCount] = {
+    @"invalidFirstContactXY", @"invalidSubsequentContactXY", @"invalidSize",
+    @"negativeIdentifier", @"duplicateIdentifierFrame", @"moveResizeGate", @"drawingGate"
+};
+static NSArray *diagnosticArray(atomic_uint_fast64_t *values, int count) {
+    NSMutableArray *items = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+    for (int i = 0; i < count; ++i)
+        [items addObject:@(atomic_load_explicit(&values[i], memory_order_relaxed))];
+    return items;
+}
+static NSDictionary *detailedRecognitionSnapshot(void) {
+    NSMutableDictionary *fix = [NSMutableDictionary dictionary];
+    NSMutableDictionary *checks = [NSMutableDictionary dictionary];
+    for (int i = 0; i < JTFixReasonCount; ++i)
+        fix[fixDiagnosticNames[i]] = @(atomic_load_explicit(&recognitionDiagnostics.oneFix[i], memory_order_relaxed));
+    for (int i = 0; i < JTFrameDiagnosticCount; ++i)
+        checks[frameDiagnosticNames[i]] = @(atomic_load_explicit(&recognitionDiagnostics.checks[i], memory_order_relaxed));
+    int last = atomic_load_explicit(&recognitionDiagnostics.lastOutcome, memory_order_relaxed);
+    return @{
+        @"contactCountOrder": @[@"zero", @"one", @"two", @"threeOrMore"],
+        @"rawFrames": diagnosticArray(recognitionDiagnostics.frames[JTRawContacts], 4),
+        @"afterStateFilter": diagnosticArray(recognitionDiagnostics.frames[JTStateFilteredContacts], 4),
+        @"afterPalmFilter": diagnosticArray(recognitionDiagnostics.frames[JTPalmFilteredContacts], 4),
+        @"touchStates0To7ThenUnknown": diagnosticArray(recognitionDiagnostics.states, 9),
+        @"frameChecks": checks,
+        @"oneFix": fix,
+        @"oneFixStage": @(atomic_load_explicit(&recognitionDiagnostics.oneFixStage, memory_order_relaxed)),
+        @"lastOneFixOutcome": (last >= 0 && last < JTFixReasonCount) ? fixDiagnosticNames[last] : @"none",
+        @"fingerRecordBytes": @(sizeof(Finger)),
+        // Existing thresholds and flags, not coordinates or raw samples.
+        @"sizeThreshold": isfinite(stvt) ? @((double)stvt / 10.0) : (id)[NSNull null],
+        @"maximumTapSeconds": isfinite(clickSpeed) ? @(clickSpeed) : (id)[NSNull null],
+        @"drawingEnabled": @(enCharRegTP != 0),
+        @"leftHanded": @(enHanded != 0)
+    };
+}
+
 
 static void recordDispatch(NSString *gesture, NSString *status) {
     @synchronized ([Gesture class]) {
@@ -2054,6 +2102,7 @@ static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double
     }
 
     if (step == 0 && nFingers == 1) {
+        JTDiagCountFix(&recognitionDiagnostics, JTFixHold);
         step = 1;
         fixId = data[0].identifier;
         tappingId = -1;
@@ -2063,6 +2112,7 @@ static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double
             restTime = timestamp;
     } else if (step == 1) {
         if (nFingers == 2) {
+            JTDiagCountFix(&recognitionDiagnostics, JTFixPair);
             if (timestamp - restTime >= 0.06 && (!enCharRegTP || fabs(data[0].px - data[1].px) <= charRegIndexRingDistance) &&
                 lenSqr(data[0].px, data[0].py, data[1].px, data[1].py) < 0.15) {
                 if (sttime < 0)
@@ -2087,11 +2137,22 @@ static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double
                             tappingStart[1] = data[tappingIndex].py;
                             JTOneFixTapClickSuppressionBegin(
                                 &oneFixTapClickSuppression);
+                            JTDiagCountFix(&recognitionDiagnostics, JTFixBegin);
                             step = 2;
+                        } else {
+                            JTDiagCountFix(&recognitionDiagnostics, JTFixInvalidGeometry);
                         }
+                    } else {
+                        JTDiagCountFix(&recognitionDiagnostics, JTFixMissingHeld);
                     }
+                } else {
+                    JTDiagCountFix(&recognitionDiagnostics, JTFixSize);
                 }
             } else {
+                JTDiagCountFix(&recognitionDiagnostics,
+                    timestamp - restTime < 0.06 ? JTFixRestTooShort :
+                    (enCharRegTP && fabs(data[0].px - data[1].px) > charRegIndexRingDistance) ?
+                    JTFixDrawingDistance : JTFixPairDistance);
                 step = 0;
                 JTOneFixTapClassifierReset(&classifier);
             }
@@ -2111,12 +2172,18 @@ static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double
                 JTOneFixTapDirection direction =
                     JTOneFixTapClassifierDirection(&classifier);
                 if (direction == JTOneFixTapDirectionLeft) {
+                    JTDiagCountFix(&recognitionDiagnostics, JTFixLeft);
                     dispatchCommand(@"One-Fix Left-Tap", TRACKPAD);
                 } else if (direction == JTOneFixTapDirectionRight) {
+                    JTDiagCountFix(&recognitionDiagnostics, JTFixRight);
                     dispatchCommand(@"One-Fix Right-Tap", TRACKPAD);
-                } else if (logLevel >= LOG_LEVEL_INFO) {
-                    NSLog(@"Ignored ambiguous One-Fix tap direction");
+                } else {
+                    JTDiagCountFix(&recognitionDiagnostics, JTFixAmbiguous);
+                    if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Ignored ambiguous One-Fix tap direction");
                 }
+            } else {
+                JTDiagCountFix(&recognitionDiagnostics,
+                    timestamp - sttime > clickSpeed ? JTFixDuration : JTFixWrongRelease);
             }
             JTOneFixTapClickSuppressionEnd(
                 &oneFixTapClickSuppression, monotonicTimeNanos());
@@ -2139,6 +2206,13 @@ static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double
                     data[0].identifier, data[0].px, data[0].py,
                     data[1].identifier, data[1].px, data[1].py,
                     enHanded != 0)) {
+                JTFixReason reason = (fixedIndex < 0 || tappingIndex < 0 || fixedIndex == tappingIndex)
+                    ? JTFixReplacedContact
+                    : (lenSqr(data[fixedIndex].px, data[fixedIndex].py, fixedStart[0], fixedStart[1]) > 0.001)
+                    ? JTFixMovedHeld
+                    : (lenSqr(data[tappingIndex].px, data[tappingIndex].py, tappingStart[0], tappingStart[1]) > 0.001)
+                    ? JTFixMovedTap : JTFixInvalidGeometry;
+                JTDiagCountFix(&recognitionDiagnostics, reason);
                 JTOneFixTapClickSuppressionEnd(
                     &oneFixTapClickSuppression, monotonicTimeNanos());
                 step = 0;
@@ -2146,6 +2220,7 @@ static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double
                 JTOneFixTapClassifierReset(&classifier);
             }
         } else {
+            JTDiagCountFix(&recognitionDiagnostics, JTFixUnexpectedCount);
             JTOneFixTapClickSuppressionEnd(
                 &oneFixTapClickSuppression, monotonicTimeNanos());
             step = 0;
@@ -2153,6 +2228,7 @@ static void gestureTrackpadOneFixOneTap(const Finger *data, int nFingers, double
             JTOneFixTapClassifierReset(&classifier);
         }
     }
+    atomic_store_explicit(&recognitionDiagnostics.oneFixStage, step, memory_order_relaxed);
 }
 
 
@@ -2655,6 +2731,20 @@ static int trackpadCallback(MTDeviceRef device, Finger *data, int nFingers, doub
     if (nFingers < 0 || (nFingers > 0 && data == NULL)) return 0;
     atomic_fetch_add_explicit(&trackpadFrames, 1, memory_order_relaxed);
     atomic_store_explicit(&lastTrackpadContacts, nFingers, memory_order_relaxed);
+    JTDiagCountFrame(&recognitionDiagnostics, JTRawContacts, nFingers);
+    bool duplicate = false;
+    for (int i=0; i<nFingers; ++i) {
+        JTDiagCountState(&recognitionDiagnostics, data[i].state);
+        float x = data[i].px, y = data[i].py;
+        if (!isfinite(x) || !isfinite(y) || x < -0.05f || x > 1.05f || y < -0.05f || y > 1.05f)
+            JTDiagCountCheck(&recognitionDiagnostics, i == 0 ? JTInvalidFirstXY : JTInvalidOtherXY);
+        if (!isfinite(data[i].size) || data[i].size < 0)
+            JTDiagCountCheck(&recognitionDiagnostics, JTInvalidSize);
+        if (data[i].identifier < 0)
+            JTDiagCountCheck(&recognitionDiagnostics, JTInvalidIdentifier);
+        for (int j=0; j<i; j++) if (data[j].identifier == data[i].identifier) duplicate = true;
+    }
+    if (duplicate) JTDiagCountCheck(&recognitionDiagnostics, JTDuplicateIdentifier);
     if (DEBUG && logLevel >= LOG_LEVEL_TRACE) NSLog(@"TrackpadCallback %p", device);
     trackpadNFingers = nFingers;
     JTThreeFingerDragPolicyUpdate(&nativeThreeFingerDragPolicy,
@@ -2699,6 +2789,8 @@ static int trackpadCallback(MTDeviceRef device, Finger *data, int nFingers, doub
                 data[i--] = data[--nFingers];
             }
         }
+
+        JTDiagCountFrame(&recognitionDiagnostics, JTStateFilteredContacts, nFingers);
 
         // detect thumb & palm resting
         int cl, cli, tl, tli;
@@ -2758,6 +2850,7 @@ static int trackpadCallback(MTDeviceRef device, Finger *data, int nFingers, doub
             }
         }
 
+        JTDiagCountFrame(&recognitionDiagnostics, JTPalmFilteredContacts, nFingers);
         if (DEBUG && logLevel >= LOG_LEVEL_TRACE) {
             for (int i = 0; i < nFingers; i++) {
                 NSLog(@"MTTouch %d %d %f %f", data[i].identifier, data[i].state, data[i].px, data[i].py);
@@ -2787,8 +2880,12 @@ static int trackpadCallback(MTDeviceRef device, Finger *data, int nFingers, doub
 
                 gestureTrackpadSwipeThreeFingers(data, nFingers);
                 gestureTrackpadSwipeFourFingers(data, nFingers);
+            } else {
+                JTDiagCountCheck(&recognitionDiagnostics, JTDrawingGate);
             }
             gestureTrackpadTwoFixOneDoubleTap(data, nFingers, timestamp);
+        } else {
+            JTDiagCountCheck(&recognitionDiagnostics, JTMoveResizeGate);
         }
     }
 
@@ -4070,6 +4167,8 @@ static void stopMultitouchDevices(void) {
         atomic_store(&recognizedGestures, 0);
         atomic_store(&lastTrackpadContacts, 0);
         atomic_store(&lastMouseContacts, 0);
+        JTDiagReset(&recognitionDiagnostics);
+        atomic_store(&recognitionDiagnostics.oneFixStage, 0);
         recordDispatch(@"", @"Waiting for gesture");
 
         systemWideElement = AXUIElementCreateSystemWide();
@@ -4158,6 +4257,8 @@ static void stopMultitouchDevices(void) {
     });
 }
 
+- (void)resetRecognitionDiagnostics { JTDiagReset(&recognitionDiagnostics); }
+
 - (NSDictionary *)diagnosticSnapshot {
     NSMutableArray *devices = [NSMutableArray array];
     if (deviceList != NULL) {
@@ -4188,7 +4289,8 @@ static void stopMultitouchDevices(void) {
                  @"lastGesture": lastGesture ?: @"",
                  @"dispatchStatus": lastDispatchStatus ?: @"Waiting for gesture",
                  @"eventTap": @(eventTap != NULL && eventTapRunLoopSource != NULL && CGEventTapIsEnabled(eventTap)),
-                 @"eventTapRetries": @(eventTapTries)};
+                 @"eventTapRetries": @(eventTapTries),
+                 @"recognitionDetails": detailedRecognitionSnapshot()};
     }
 }
 

@@ -130,6 +130,8 @@ NSString *const JTEngineStateDidChangeNotification = @"JTEngineStateDidChangeNot
     }
 }
 
+- (void)resetRecognitionDiagnostics { [_gesture resetRecognitionDiagnostics]; }
+
 - (NSDictionary *)diagnosticSnapshot {
     [self refreshPermissionsRequestingAccess:NO];
     NSMutableDictionary *snapshot = [NSMutableDictionary dictionaryWithDictionary:_gesture ? [_gesture diagnosticSnapshot] : @{}];
