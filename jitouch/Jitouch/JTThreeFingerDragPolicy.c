@@ -1,4 +1,5 @@
 #include "JTThreeFingerDragPolicy.h"
+#include <stddef.h>
 
 void JTThreeFingerDragPolicyReset(JTThreeFingerDragPolicy *policy) {
     if (policy == NULL) {

@@ -9,6 +9,7 @@
 #import "Gesture.h"
 #import <math.h>
 #import <time.h>
+#import <stdatomic.h>
 #import <unistd.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -121,15 +122,21 @@ typedef CFTypeRef *MTDeviceRef;
 typedef int (*MTContactCallbackFunction)(MTDeviceRef, Finger*, int, double, int);
 
 MTDeviceRef MTDeviceCreateDefault(void);
-CFMutableArrayRef MTDeviceCreateList(void);
-void MTRegisterContactFrameCallback(MTDeviceRef, MTContactCallbackFunction);
-OSStatus MTDeviceStart(MTDeviceRef, int);
-void MTUnregisterContactFrameCallback(MTDeviceRef, MTContactCallbackFunction);
-void MTDeviceStop(MTDeviceRef);
+CFMutableArrayRef MTDeviceCreateList(void) __attribute__((weak_import));
+void MTRegisterContactFrameCallback(MTDeviceRef, MTContactCallbackFunction) __attribute__((weak_import));
+OSStatus MTDeviceStart(MTDeviceRef, int) __attribute__((weak_import));
+void MTUnregisterContactFrameCallback(MTDeviceRef, MTContactCallbackFunction) __attribute__((weak_import));
+void MTDeviceStop(MTDeviceRef) __attribute__((weak_import));
 void MTDeviceRelease(MTDeviceRef);
-bool MTDeviceIsRunning(MTDeviceRef);
-void MTDeviceGetFamilyID(MTDeviceRef, int*);
+bool MTDeviceIsRunning(MTDeviceRef) __attribute__((weak_import));
+void MTDeviceGetFamilyID(MTDeviceRef, int*) __attribute__((weak_import));
 OSStatus MTDeviceGetDeviceID(MTDeviceRef, uint64_t*) __attribute__ ((weak_import));    // no 10.5
+
+static bool multitouchAvailable(void) {
+    return MTDeviceCreateList != NULL && MTRegisterContactFrameCallback != NULL &&
+           MTDeviceStart != NULL && MTUnregisterContactFrameCallback != NULL &&
+           MTDeviceStop != NULL && MTDeviceIsRunning != NULL && MTDeviceGetFamilyID != NULL;
+}
 
 void CoreDockSendNotification(NSString *notificationName);
 // Private but long-stable HIServices export mapping an AX window to its CGWindowID.
@@ -141,6 +148,28 @@ static AXUIElementRef systemWideElement = NULL;
 static CFMachPortRef eventTap;
 static CFRunLoopSourceRef eventTapRunLoopSource;
 static BOOL recreatingEventTap;
+static NSTimer *eventTapRetryTimer;
+static int eventTapTries;
+static _Atomic(bool) engineLifetimeActive;
+static _Atomic(uint64_t) engineLifetimeGeneration;
+static NSMutableDictionary *deviceStartResults;
+static BOOL enumerationSucceeded;
+static _Atomic(uint_fast64_t) trackpadFrames, mouseFrames, pointerEvents, recognizedGestures;
+static _Atomic(int) lastTrackpadContacts, lastMouseContacts;
+static NSString *lastGesture, *lastDispatchStatus;
+
+static void recordDispatch(NSString *gesture, NSString *status) {
+    @synchronized ([Gesture class]) {
+        if (gesture != nil) {
+            [lastGesture release];
+            lastGesture = [gesture copy];
+        }
+        [lastDispatchStatus release];
+        lastDispatchStatus = [status copy];
+    }
+}
+static void doCommand(NSString *gesture, int device);
+
 
 static int quickTabSwitching;
 
@@ -252,6 +281,11 @@ static void registerAndStartMultitouchDevice(MTDeviceRef device,
                                               int familyID) {
     MTRegisterContactFrameCallback(device, callback);
     OSStatus status = MTDeviceStart(device, 0);
+    deviceStartResults[[NSValue valueWithPointer:device]] = @(status);
+    if (status != noErr) {
+        MTUnregisterContactFrameCallback(device, callback);
+        if (MTDeviceIsRunning(device)) MTDeviceStop(device);
+    }
     if (status == kIOReturnNotPermitted) {
         NSLog(@"Could not start multitouch device %li %" PRIu64
               " family %d (status %d). Allow Jitouch in System Settings -> "
@@ -914,11 +948,14 @@ static NSString* commandForGesture(NSString *gesture, int device) {
 
 
 static void dispatchCommand(NSString *gesture, int device) {
+    atomic_fetch_add_explicit(&recognizedGestures, 1, memory_order_relaxed);
+    recordDispatch(gesture, @"Recognized");
     // This is the engine-side enforcement layer. Settings UI validation can be
     // bypassed by imported legacy preferences, so conflicting three-contact
     // motion/click gestures must also be rejected at dispatch time.
     if (device == TRACKPAD && nativeThreeFingerDragProtection &&
         JTThreeFingerGestureConflictsWithNativeDrag(gesture)) {
+        recordDispatch(gesture, @"Blocked by drag protection");
         if (logLevel >= LOG_LEVEL_INFO) {
             NSLog(@"Blocked gesture \"%@\" to protect macOS three-finger dragging", gesture);
         }
@@ -926,12 +963,15 @@ static void dispatchCommand(NSString *gesture, int device) {
     }
 
     if (!JTCommandDispatchPolicyTryEnqueue(&commandDispatchPolicy)) {
+        recordDispatch(gesture, @"Dropped: queue full");
         if (logLevel >= LOG_LEVEL_INFO) {
             NSLog(@"Dropped gesture \"%@\": command queue is full", gesture);
         }
         return;
     }
     CFAbsoluteTime enqueuedAt = CFAbsoluteTimeGetCurrent();
+    recordDispatch(gesture, @"Queued");
+    uint64_t generation = engineLifetimeGeneration;
 
     // Command dispatch reaches AppKit through NSWorkspace/NSWindow and can also
     // re-enter this process through Accessibility when the pointer is over the
@@ -942,9 +982,14 @@ static void dispatchCommand(NSString *gesture, int device) {
     dispatch_async(dispatch_get_main_queue(), ^{
         CFTimeInterval age = CFAbsoluteTimeGetCurrent() - enqueuedAt;
         if (!JTCommandDispatchPolicyBeginExecution(&commandDispatchPolicy, age)) {
+            recordDispatch(gesture, @"Dropped: stale gesture");
             if (logLevel >= LOG_LEVEL_INFO) {
                 NSLog(@"Dropped stale gesture \"%@\" after %.3f s", gesture, age);
             }
+            return;
+        }
+        if (!engineLifetimeActive || generation != engineLifetimeGeneration || !enAll) {
+            recordDispatch(gesture, @"Skipped: engine paused or restarted");
             return;
         }
         NSDate *start = [NSDate date];
@@ -1019,6 +1064,7 @@ static void doCommand(NSString *gesture, int device) {
     pid_t targetPID = 0;
     if (axui && AXUIElementGetPid((AXUIElementRef)axui, &targetPID) == kAXErrorSuccess &&
         targetPID == getpid()) {
+        recordDispatch(gesture, @"Skipped: Jitouch window");
         CFSafeRelease(axui);
         return;
     }
@@ -1044,6 +1090,7 @@ static void doCommand(NSString *gesture, int device) {
     }
 
     if (commandDict && [[commandDict objectForKey:@"Enable"] boolValue]) {
+        recordDispatch(gesture, @"Dispatching action");
         CGFloat x, y;
         getMousePosition(&x, &y);
         if ([[commandDict objectForKey:@"IsAction"] boolValue]) {
@@ -1368,6 +1415,16 @@ static void doCommand(NSString *gesture, int device) {
         }
     }
 
+    if (!commandDict || ![[commandDict objectForKey:@"Enable"] boolValue]) {
+        recordDispatch(gesture, @"No enabled assignment");
+    } else if ([[commandDict objectForKey:@"IsAction"] boolValue] &&
+               [[commandDict objectForKey:@"Command"] isEqualToString:@"-"]) {
+        recordDispatch(gesture, @"No-op assignment");
+    } else {
+        // The engine reached the end of its dispatch routine; the target app
+        // may still reject a synthetic event. Do not claim delivery success.
+        recordDispatch(gesture, @"Dispatch returned (delivery unverified)");
+    }
     [commandDict release];
     CFSafeRelease((CFStringRef)application);
     CFSafeRelease(axui);
@@ -2595,6 +2652,9 @@ static void gestureTrackpadAutoScroll(const Finger *data, int nFingers, double t
 
 
 static int trackpadCallback(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame) {
+    if (nFingers < 0 || (nFingers > 0 && data == NULL)) return 0;
+    atomic_fetch_add_explicit(&trackpadFrames, 1, memory_order_relaxed);
+    atomic_store_explicit(&lastTrackpadContacts, nFingers, memory_order_relaxed);
     if (DEBUG && logLevel >= LOG_LEVEL_TRACE) NSLog(@"TrackpadCallback %p", device);
     trackpadNFingers = nFingers;
     JTThreeFingerDragPolicyUpdate(&nativeThreeFingerDragPolicy,
@@ -3313,6 +3373,9 @@ static int gestureMagicMouseOneFixOneTap(const Finger *data, int nFingers, doubl
 
 
 static int magicMouseCallback(MTDeviceRef device, Finger *data, int nFingers, double timestamp, int frame) {
+    if (nFingers < 0 || (nFingers > 0 && data == NULL)) return 0;
+    atomic_fetch_add_explicit(&mouseFrames, 1, memory_order_relaxed);
+    atomic_store_explicit(&lastMouseContacts, nFingers, memory_order_relaxed);
     int ignore = 0;
 
     if (!enAll || !enMMAll) {
@@ -3366,7 +3429,7 @@ static int magicMouseCallback(MTDeviceRef device, Finger *data, int nFingers, do
 - (void)addMultitouchDevice:(NSTimer*)theTimer {
     // Between a reload's stop and its delayed restart there is no list; the
     // restart enumerates every attached device, including this one.
-    if (deviceList == NULL) return;
+    if (me != self || !engineLifetimeActive || !multitouchAvailable() || deviceList == NULL) return;
     BOOL found = NO;
     NSMutableDictionary* dict = [theTimer userInfo];
     int attemptMT = [dict[@"Attempt"] intValue];
@@ -3375,12 +3438,12 @@ static int magicMouseCallback(MTDeviceRef device, Finger *data, int nFingers, do
 
     CFMutableArrayRef tempDeviceList = MTDeviceCreateList();
 
-    for (CFIndex i = 0; i < CFArrayGetCount(tempDeviceList); i++) {
+    for (CFIndex i = 0; tempDeviceList != NULL && i < CFArrayGetCount(tempDeviceList); i++) {
         MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(tempDeviceList, i);
-        int familyID;
+        int familyID = -1;
         MTDeviceGetFamilyID(device, &familyID);
         uint64_t deviceID = 0;
-        MTDeviceGetDeviceID(device, &deviceID);
+        if (MTDeviceGetDeviceID != NULL) MTDeviceGetDeviceID(device, &deviceID);
 
         if (deviceID != newDeviceMultitouchID) {
             continue;
@@ -3390,7 +3453,7 @@ static int magicMouseCallback(MTDeviceRef device, Finger *data, int nFingers, do
         for (CFIndex i = 0; i < CFArrayGetCount(deviceList); i++) {
             MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(deviceList, i);
             uint64_t deviceID = 0;
-            MTDeviceGetDeviceID(device, &deviceID);
+            if (MTDeviceGetDeviceID != NULL) MTDeviceGetDeviceID(device, &deviceID);
             if (deviceID == newDeviceMultitouchID) {
                 if (MTDeviceIsRunning(device)) {
                     if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Stop device %li %"PRIu64" family %d (%s)", (long)i, deviceID, familyID, (MTDeviceIsRunning(device)) ? "running" : "not running");
@@ -3406,6 +3469,8 @@ static int magicMouseCallback(MTDeviceRef device, Finger *data, int nFingers, do
             }
         }
         if (oldIndex >= 0) {
+            MTDeviceRef oldDevice = (MTDeviceRef)CFArrayGetValueAtIndex(deviceList, oldIndex);
+            [deviceStartResults removeObjectForKey:[NSValue valueWithPointer:oldDevice]];
             CFArrayRemoveValueAtIndex(deviceList, oldIndex);
         }
 
@@ -3427,7 +3492,7 @@ static int magicMouseCallback(MTDeviceRef device, Finger *data, int nFingers, do
         }
     }
 
-    CFRelease(tempDeviceList);
+    if (tempDeviceList != NULL) CFRelease(tempDeviceList);
 
     if (!found && attemptMT < 3) {
         attemptMT++;
@@ -3450,13 +3515,13 @@ static void multitouchDeviceAdded(void* refCon, io_iterator_t iterator) {
         IORegistryEntryGetPath(newDevice, kIOServicePlane, pathName);
 //        NSLog(@"Device's path in IOService plane = %s\n", pathName);
 
-        deviceIDRef = IORegistryEntrySearchCFProperty(newDevice, pathName, CFSTR("Family ID"), kCFAllocatorDefault, 0);
+        deviceIDRef = IORegistryEntrySearchCFProperty(newDevice, kIOServicePlane, CFSTR("Family ID"), kCFAllocatorDefault, 0);
         if (deviceIDRef != NULL) {
             familyID = (int)[(NSString*)deviceIDRef integerValue];
 //            NSLog(@"Device's family ID = %@ -> %d", deviceIDRef, familyID);
             CFRelease(deviceIDRef);
         }
-        deviceIDRef = IORegistryEntrySearchCFProperty(newDevice, pathName, CFSTR("Multitouch ID"), kCFAllocatorDefault, 0);
+        deviceIDRef = IORegistryEntrySearchCFProperty(newDevice, kIOServicePlane, CFSTR("Multitouch ID"), kCFAllocatorDefault, 0);
         if (deviceIDRef != NULL) {
             deviceID = [(NSString*)deviceIDRef integerValue];
 //            NSLog(@"Device's multitouch ID = %@ -> %llu", deviceIDRef, (uint64_t)deviceID);
@@ -3465,6 +3530,11 @@ static void multitouchDeviceAdded(void* refCon, io_iterator_t iterator) {
 
         IOObjectRelease(newDevice);
 
+        if (!engineLifetimeActive || me == nil) continue;
+        if (deviceID == 0 || MTDeviceGetDeviceID == NULL) {
+            [me reload];
+            continue;
+        }
         NSMutableDictionary* dict = [NSMutableDictionary dictionaryWithDictionary:@{
             @"Multitouch ID": [NSNumber numberWithInteger:deviceID],
             @"Attempt": @0,
@@ -3487,13 +3557,13 @@ static void multitouchDeviceRemoved(void* refCon, io_iterator_t iterator) {
         IORegistryEntryGetPath(removedDevice, kIOServicePlane, pathName);
 //        NSLog(@"Device's path in IOService plane = %s\n", pathName);
 
-        deviceIDRef = IORegistryEntrySearchCFProperty(removedDevice, pathName, CFSTR("Family ID"), kCFAllocatorDefault, 0);
+        deviceIDRef = IORegistryEntrySearchCFProperty(removedDevice, kIOServicePlane, CFSTR("Family ID"), kCFAllocatorDefault, 0);
         if (deviceIDRef != NULL) {
             familyID = (int)[(NSString*)deviceIDRef integerValue];
 //            NSLog(@"Device's family ID = %@ -> %d", deviceIDRef, familyID);
             CFRelease(deviceIDRef);
         }
-        deviceIDRef = IORegistryEntrySearchCFProperty(removedDevice, pathName, CFSTR("Multitouch ID"), kCFAllocatorDefault, 0);
+        deviceIDRef = IORegistryEntrySearchCFProperty(removedDevice, kIOServicePlane, CFSTR("Multitouch ID"), kCFAllocatorDefault, 0);
         if (deviceIDRef != NULL) {
             deviceID = [(NSString*)deviceIDRef integerValue];
 //            NSLog(@"Device's multitouch ID = %@ -> %"PRIu64, deviceIDRef, (uint64_t)deviceID);
@@ -3508,6 +3578,7 @@ static void multitouchDeviceRemoved(void* refCon, io_iterator_t iterator) {
             if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Turning off magic mouse");
             turnOffMagicMouse();
         }
+        if (engineLifetimeActive && me != nil) [me reload];
     }
 }
 
@@ -3549,6 +3620,8 @@ static uint64_t monotonicTimeNanos(void) {
 }
 
 static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
+    if (type != kCGEventTapDisabledByTimeout && type != kCGEventTapDisabledByUserInput)
+        atomic_fetch_add_explicit(&pointerEvents, 1, memory_order_relaxed);
     if (logLevel >= LOG_LEVEL_DEBUG &&
         (type == kCGEventLeftMouseDown || type == kCGEventLeftMouseUp ||
          type == kCGEventRightMouseDown || type == kCGEventRightMouseUp)) {
@@ -3762,7 +3835,7 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
         JTTapClickFilterReset(&tapClickFilter);
         JTEdgeVolumeScrubPolicyRequestCancel(&edgeVolumeScrubPolicy);
         JTOneFixTapClickSuppressionReset(&oneFixTapClickSuppression);
-        CGEventTapEnable(eventTap, true);
+        if (eventTap != NULL) CGEventTapEnable(eventTap, true);
     } else if (type == kCGEventTapDisabledByTimeout) {
         releaseSimulatedPointerState();
         JTTapClickFilterReset(&tapClickFilter);
@@ -3771,7 +3844,7 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
         // Event taps and their retry timers belong to the main run loop.  A
         // timer scheduled from a global queue has no run loop and never fires.
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (recreatingEventTap) return;
+            if (!engineLifetimeActive || me == nil || recreatingEventTap) return;
             recreatingEventTap = TRUE;
             NSLog(@"Received kCGEventTapDisabledByTimeout; attempting to recreate CGEventTap. Allow Jitouch in System Settings -> Privacy & Security -> Accessibility.");
             if (eventTapRunLoopSource != NULL) {
@@ -3788,7 +3861,7 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
             if (eventTap == nil) {
                 NSLog(@"Could not create CGEventTap. Scheduling retries.");
                 eventTapTries = 0;
-                [NSTimer scheduledTimerWithTimeInterval:1.0 target:me selector:@selector(createEventTapTimer:) userInfo:nil repeats:NO];
+                eventTapRetryTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:me selector:@selector(createEventTapTimer:) userInfo:nil repeats:NO];
             } else {
                 recreatingEventTap = FALSE;
             }
@@ -3895,24 +3968,29 @@ static CGEventRef CGEventCallback(CGEventTapProxy proxy, CGEventType type, CGEve
         if (runLoopSource != NULL) {
             CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, kCFRunLoopCommonModes);
             eventTapRunLoopSource = runLoopSource;
+        } else {
+            CFMachPortInvalidate(eventTap);
+            CFRelease(eventTap);
+            eventTap = NULL;
         }
     }
 
     return eventTap;
 }
 
-int eventTapTries = 0;
-
 - (void)createEventTapTimer:(NSTimer *)timer {
+    if (timer != eventTapRetryTimer || !engineLifetimeActive || me != self) return;
+    eventTapRetryTimer = nil;
     CFMachPortRef newEventTap = nil;
     newEventTap = [me createEventTap];
     if (newEventTap == nil) {
         if (logLevel >= LOG_LEVEL_DEBUG) NSLog(@"Could not create CGEventTap (try %d)", eventTapTries);
         eventTapTries++;
         if (eventTapTries < 360) {
-            [NSTimer scheduledTimerWithTimeInterval:1.0 target:me selector:@selector(createEventTapTimer:) userInfo:nil repeats:NO];
+            eventTapRetryTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:me selector:@selector(createEventTapTimer:) userInfo:nil repeats:NO];
         } else {
-            NSLog(@"Could not create CGEventTap after 5 minutes. Perhaps try removing Jitouch permissions and relaunching Jitouch.");
+            recreatingEventTap = FALSE;
+            NSLog(@"Could not create CGEventTap after 6 minutes. Check Jitouch permissions and retry.");
         }
     } else {
         NSLog(@"CGEventTap created");
@@ -3929,14 +4007,18 @@ static io_iterator_t multitouchDeviceAddedIterator;
 static io_iterator_t multitouchDeviceRemovedIterator;
 
 static void startMultitouchDevices(void) {
+    [deviceStartResults removeAllObjects];
+    enumerationSucceeded = NO;
+    if (!multitouchAvailable()) return;
     deviceList = MTDeviceCreateList();
+    enumerationSucceeded = deviceList != NULL;
     if (deviceList == NULL) return;
     for (CFIndex i = 0; i < CFArrayGetCount(deviceList); i++) {
         MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(deviceList, i);
-        int familyID;
+        int familyID = -1;
         MTDeviceGetFamilyID(device, &familyID);
         uint64_t deviceID = 0;
-        MTDeviceGetDeviceID(device, &deviceID);
+        if (MTDeviceGetDeviceID != NULL) MTDeviceGetDeviceID(device, &deviceID);
         if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Start device %li %"PRIu64", family %d (%s)", (long)i, deviceID, familyID, (MTDeviceIsRunning(device)) ? "running" : "not running");
         if (familyIsBuiltinTrackpad(familyID)) {
             registerAndStartMultitouchDevice(device, trackpadCallback, i, deviceID, familyID);
@@ -3957,32 +4039,48 @@ static void stopMultitouchDevices(void) {
     if (deviceList == NULL) return;
     for (CFIndex i = 0; i < CFArrayGetCount(deviceList); i++) {
         MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(deviceList, i);
-        int familyID;
+        int familyID = -1;
         MTDeviceGetFamilyID(device, &familyID);
         uint64_t deviceID = 0;
-        MTDeviceGetDeviceID(device, &deviceID);
+        if (MTDeviceGetDeviceID != NULL) MTDeviceGetDeviceID(device, &deviceID);
         if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Stop device %li %"PRIu64" family %d (%s)", (long)i, deviceID, familyID, (MTDeviceIsRunning(device)) ? "running" : "not running");
-        if (familyID >= MINFAMILYID) {
-            MTUnregisterContactFrameCallback(device, trackpadCallback);
-            MTUnregisterContactFrameCallback(device, magicMouseCallback);
+        NSNumber *result = deviceStartResults[[NSValue valueWithPointer:device]];
+        if (result != nil && result.intValue == noErr) {
+            MTUnregisterContactFrameCallback(device, familyIsMagicMouse(familyID) ? magicMouseCallback : trackpadCallback);
             MTDeviceStop(device);
         }
         if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Device %li %"PRIu64" family %d is %s", (long)i, deviceID, familyID, (MTDeviceIsRunning(device)) ? "running" : "not running");
     }
     CFRelease(deviceList);
     deviceList = NULL;
+    [deviceStartResults removeAllObjects];
 }
 
 - (id)init {
     if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Initializing.");
     if (self = [super init]) {
         me = self;
+        engineLifetimeActive = YES;
+        engineLifetimeGeneration++;
+        deviceStartResults = [[NSMutableDictionary alloc] init];
+        enumerationSucceeded = NO;
+        atomic_store(&trackpadFrames, 0);
+        atomic_store(&mouseFrames, 0);
+        atomic_store(&pointerEvents, 0);
+        atomic_store(&recognizedGestures, 0);
+        atomic_store(&lastTrackpadContacts, 0);
+        atomic_store(&lastMouseContacts, 0);
+        recordDispatch(@"", @"Waiting for gesture");
 
         systemWideElement = AXUIElementCreateSystemWide();
 
         // Character Recognizer
         initNormPdf();
         initChars();
+
+        gestureWindow = [[GestureWindow alloc] init];
+        sizeHistoryDict = [[NSMutableDictionary alloc] init];
+        keyUtil = [[KeyUtility alloc] init];
 
         // Keep deviceList alive while devices run; stopMultitouchDevices()
         // stops them before releasing it.
@@ -3997,15 +4095,15 @@ static void stopMultitouchDevices(void) {
 
         IONotificationPortRef notificationObject = IONotificationPortCreate(kIOMasterPortDefault);
         multitouchNotificationPort = notificationObject;
-        CFRunLoopSourceRef notificationRunLoopSource = IONotificationPortGetRunLoopSource(notificationObject);
-        CFRunLoopAddSource(CFRunLoopGetCurrent(), notificationRunLoopSource, kCFRunLoopDefaultMode);
-
-        {
+        if (notificationObject != NULL) {
+            CFRunLoopSourceRef notificationRunLoopSource = IONotificationPortGetRunLoopSource(notificationObject);
+            if (notificationRunLoopSource != NULL)
+                CFRunLoopAddSource(CFRunLoopGetMain(), notificationRunLoopSource, kCFRunLoopDefaultMode);
             CFMutableDictionaryRef matchingDict = IOServiceNameMatching("AppleMultitouchDevice");
-            matchingDict = (CFMutableDictionaryRef) CFRetain(matchingDict);
+            if (matchingDict != NULL) CFRetain(matchingDict);
 
             //Device added notification
-            IOServiceAddMatchingNotification(notificationObject, kIOFirstMatchNotification, matchingDict, multitouchDeviceAdded, NULL, &multitouchDeviceAddedIterator);
+            if (matchingDict != NULL) IOServiceAddMatchingNotification(notificationObject, kIOFirstMatchNotification, matchingDict, multitouchDeviceAdded, NULL, &multitouchDeviceAddedIterator);
             io_service_t device;
             while ((device = IOIteratorNext(multitouchDeviceAddedIterator))) {
                 // Remove existing devices; already added
@@ -4014,7 +4112,7 @@ static void stopMultitouchDevices(void) {
             multitouchDeviceAdded(NULL, multitouchDeviceAddedIterator);
 
             //Device removed notification
-            IOServiceAddMatchingNotification(notificationObject, kIOTerminatedNotification, matchingDict, multitouchDeviceRemoved, NULL, &multitouchDeviceRemovedIterator);
+            if (matchingDict != NULL) IOServiceAddMatchingNotification(notificationObject, kIOTerminatedNotification, matchingDict, multitouchDeviceRemoved, NULL, &multitouchDeviceRemovedIterator);
             multitouchDeviceRemoved(NULL, multitouchDeviceRemovedIterator);
         }
 
@@ -4023,18 +4121,30 @@ static void stopMultitouchDevices(void) {
             NSLog(@"Could not create CGEventTap. Allow Jitouch in System Settings -> Privacy & Security -> Accessibility.");
             recreatingEventTap = TRUE;
             eventTapTries = 0;
-            [NSTimer scheduledTimerWithTimeInterval:1.0 target:me selector:@selector(createEventTapTimer:) userInfo:nil repeats:NO];
+            eventTapRetryTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:me selector:@selector(createEventTapTimer:) userInfo:nil repeats:NO];
         }
-
-        gestureWindow = [[GestureWindow alloc] init];
-        sizeHistoryDict = [[NSMutableDictionary alloc] init];
-
-        keyUtil = [[KeyUtility alloc] init];
     }
     return self;
 }
 
+- (void)retryInput {
+    if (!engineLifetimeActive || me != self) return;
+    if (eventTap != NULL && !CGEventTapIsEnabled(eventTap))
+        CGEventTapEnable(eventTap, true);
+    if (eventTap == NULL) {
+        [eventTapRetryTimer invalidate];
+        eventTapRetryTimer = nil;
+        eventTapTries = 0;
+        eventTap = [self createEventTap];
+        recreatingEventTap = eventTap == NULL;
+        if (recreatingEventTap)
+            eventTapRetryTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(createEventTapTimer:) userInfo:nil repeats:NO];
+    }
+    [self reload];
+}
+
 - (void)reload {
+    if (!engineLifetimeActive || me != self) return;
     if (logLevel >= LOG_LEVEL_INFO) NSLog(@"Reloading gestures.");
     stopMultitouchDevices();
     // Give MultitouchSupport a moment before restarting, without blocking the
@@ -4046,6 +4156,40 @@ static void stopMultitouchDevices(void) {
             startMultitouchDevices();
         }
     });
+}
+
+- (NSDictionary *)diagnosticSnapshot {
+    NSMutableArray *devices = [NSMutableArray array];
+    if (deviceList != NULL) {
+        for (CFIndex i = 0; i < CFArrayGetCount(deviceList); i++) {
+            MTDeviceRef device = (MTDeviceRef)CFArrayGetValueAtIndex(deviceList, i);
+            int family = -1;
+            MTDeviceGetFamilyID(device, &family);
+            NSString *kind = familyIsMagicMouse(family) ? @"Magic Mouse" :
+                ((familyIsBuiltinTrackpad(family) || familyIsMagicTrackpad(family)) ? @"Trackpad" :
+                 (family >= MINFAMILYID ? @"Unknown (trackpad fallback)" : @"Unknown (ignored)"));
+            NSNumber *result = deviceStartResults[[NSValue valueWithPointer:device]];
+            [devices addObject:@{@"family": @(family), @"kind": kind,
+                                 @"startStatus": result ?: [NSNull null],
+                                 @"running": @(result != nil && result.intValue == noErr && MTDeviceIsRunning(device))}];
+        }
+    }
+    @synchronized ([Gesture class]) {
+        return @{@"enumeration": @(enumerationSucceeded),
+                 @"frameworkLinked": @(multitouchAvailable()),
+                 @"deviceIDSymbol": @(MTDeviceGetDeviceID != NULL),
+                 @"devices": devices,
+                 @"trackpadFrames": @(atomic_load_explicit(&trackpadFrames, memory_order_relaxed)),
+                 @"mouseFrames": @(atomic_load_explicit(&mouseFrames, memory_order_relaxed)),
+                 @"pointerEvents": @(atomic_load_explicit(&pointerEvents, memory_order_relaxed)),
+                 @"trackpadContacts": @(atomic_load_explicit(&lastTrackpadContacts, memory_order_relaxed)),
+                 @"mouseContacts": @(atomic_load_explicit(&lastMouseContacts, memory_order_relaxed)),
+                 @"recognizedGestures": @(atomic_load_explicit(&recognizedGestures, memory_order_relaxed)),
+                 @"lastGesture": lastGesture ?: @"",
+                 @"dispatchStatus": lastDispatchStatus ?: @"Waiting for gesture",
+                 @"eventTap": @(eventTap != NULL && eventTapRunLoopSource != NULL && CGEventTapIsEnabled(eventTap)),
+                 @"eventTapRetries": @(eventTapTries)};
+    }
 }
 
 #pragma mark - Character Recognizer
@@ -5013,14 +5157,19 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
 
 #pragma mark -
 
-- (void) dealloc {
+- (void)shutdown {
+    if (me != self) return;
+    engineLifetimeActive = NO;
+    engineLifetimeGeneration++;
+    [eventTapRetryTimer invalidate];
+    eventTapRetryTimer = nil;
+    recreatingEventTap = NO;
     releaseSimulatedPointerState();
     multitouchStartGeneration++;
     stopMultitouchDevices();
     if (multitouchNotificationPort != NULL) {
-        CFRunLoopRemoveSource(CFRunLoopGetMain(),
-                              IONotificationPortGetRunLoopSource(multitouchNotificationPort),
-                              kCFRunLoopDefaultMode);
+        CFRunLoopSourceRef source = IONotificationPortGetRunLoopSource(multitouchNotificationPort);
+        if (source != NULL) CFRunLoopRemoveSource(CFRunLoopGetMain(), source, kCFRunLoopDefaultMode);
         IONotificationPortDestroy(multitouchNotificationPort);
         multitouchNotificationPort = NULL;
     }
@@ -5046,9 +5195,14 @@ static void trackpadRecognizerTwo(const Finger *data, int nFingers, double times
         CFRelease(systemWideElement);
         systemWideElement = NULL;
     }
-    if (me == self) {
-        me = nil;
-    }
+    [deviceStartResults release];
+    deviceStartResults = nil;
+    enumerationSucceeded = NO;
+    me = nil;
+}
+
+- (void)dealloc {
+    [self shutdown];
     [super dealloc];
 }
 

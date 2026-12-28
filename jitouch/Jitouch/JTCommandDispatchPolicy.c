@@ -1,6 +1,7 @@
 #include "JTCommandDispatchPolicy.h"
 
 #include <math.h>
+#include <stddef.h>
 
 bool JTCommandDispatchPolicyTryEnqueue(JTCommandDispatchPolicy *policy) {
     if (policy == NULL) return false;

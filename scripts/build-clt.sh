@@ -116,7 +116,7 @@ compile_app() {
     "$clang" -arch arm64 -isysroot "$sdk" -mmacosx-version-min=13.0 "${linked_objects[@]}" \
         -L"$sdk/usr/lib/swift" -L"$(dirname "$swiftc")/../lib/swift/macosx" \
         -Xlinker -rpath -Xlinker /usr/lib/swift \
-        -F"$framework_dir" -framework MultitouchSupport \
+        -F"$framework_dir" -weak_framework MultitouchSupport \
         -framework Cocoa -framework Carbon -framework IOKit -framework ScriptingBridge \
         -framework SwiftUI -framework ServiceManagement \
         -o "$binary"
@@ -178,7 +178,7 @@ build_probe() {
     local output="$build_root/mt-link-probe"
     "$clang" -arch arm64 -isysroot "$sdk" -fobjc-arc \
         "$repo_root/tools/mt-link-probe.m" -framework Foundation \
-        -F"$framework_dir" -framework MultitouchSupport -o "$output"
+        -F"$framework_dir" -weak_framework MultitouchSupport -o "$output"
     "$output"
 }
 

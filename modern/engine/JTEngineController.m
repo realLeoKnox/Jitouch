@@ -125,8 +125,19 @@ NSString *const JTEngineStateDidChangeNotification = @"JTEngineStateDidChangeNot
     if (!_running) {
         [self start];
     } else {
+        [_gesture retryInput];
         [self postStateDidChange];
     }
+}
+
+- (NSDictionary *)diagnosticSnapshot {
+    [self refreshPermissionsRequestingAccess:NO];
+    NSMutableDictionary *snapshot = [NSMutableDictionary dictionaryWithDictionary:_gesture ? [_gesture diagnosticSnapshot] : @{}];
+    snapshot[@"accessibility"] = @(_accessibilityGranted);
+    snapshot[@"inputMonitoring"] = @(_inputMonitoringGranted);
+    snapshot[@"eventPosting"] = @(CGPreflightPostEventAccess());
+    snapshot[@"engineRunning"] = @(_running);
+    return snapshot;
 }
 
 - (void)reload {
@@ -161,6 +172,7 @@ NSString *const JTEngineStateDidChangeNotification = @"JTEngineStateDidChangeNot
     turnOffGestures();
     _running = NO;
 
+    [_gesture shutdown];
     [_gesture release];
     _gesture = nil;
     [cursorWindow release];

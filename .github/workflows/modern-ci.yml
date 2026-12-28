@@ -1,0 +1,44 @@
+name: Jitouch Modern macOS CI
+on:
+  push:
+    branches: ['dot/jitouch-modern-*', main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos-arm64:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Runner and SDK
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          test "$(uname -m)" = arm64
+      - name: Build and verify app
+        run: make app verify
+      - name: Regression tests
+        run: make test
+      - name: Multitouch enumeration (VM, no physical trackpad)
+        run: |
+          set +e
+          make probe 2>&1 | tee probe.log
+          rc=${PIPESTATUS[0]}
+          echo "Probe exit code: $rc; VM has no guaranteed physical device"
+          echo "This step is informational, not a gesture acceptance test."
+          exit 0
+      - name: Package test app
+        run: make release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Jitouch-Modern-arm64-test
+          path: |
+            build/Jitouch-Modern-*-arm64.zip
+            probe.log
+          if-no-files-found: error
+          retention-days: 14

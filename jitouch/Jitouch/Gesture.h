@@ -12,6 +12,9 @@
 - (id)init;
 
 - (void)reload;
+- (void)retryInput;
+- (void)shutdown;
+- (NSDictionary *)diagnosticSnapshot;
 
 @end
 

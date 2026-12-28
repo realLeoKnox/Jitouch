@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 enum SettingsPane: String, CaseIterable, Identifiable {
@@ -6,6 +7,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case trackpad
     case magicMouse
     case drawing
+    case diagnostics
 
     var id: String { rawValue }
 
@@ -15,6 +17,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .trackpad: return "Trackpad"
         case .magicMouse: return "Magic Mouse"
         case .drawing: return "Drawing"
+        case .diagnostics: return "Diagnostics"
         }
     }
 
@@ -24,6 +27,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .trackpad: return "rectangle.and.hand.point.up.left.fill"
         case .magicMouse: return "magicmouse.fill"
         case .drawing: return "scribble.variable"
+        case .diagnostics: return "waveform.path.ecg"
         }
     }
 
@@ -33,6 +37,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .trackpad: return .blue
         case .magicMouse: return .indigo
         case .drawing: return .orange
+        case .diagnostics: return .teal
         }
     }
 
@@ -42,6 +47,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .trackpad: return .trackpad
         case .magicMouse: return .magicMouse
         case .drawing: return .drawing
+        case .diagnostics: return nil
         }
     }
 }
@@ -98,6 +104,8 @@ struct SettingsRootView: View {
                     DevicePane(model: model, kind: .magicMouse)
                 case .drawing:
                     DevicePane(model: model, kind: .drawing)
+                case .diagnostics:
+                    DiagnosticsPane(model: model)
                 }
             }
         }
@@ -118,6 +126,7 @@ struct SettingsRootView: View {
 
 struct GeneralPane: View {
     @ObservedObject var model: SettingsModel
+    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         Form {
@@ -206,6 +215,7 @@ struct GeneralPane: View {
         }
         .formStyle(.grouped)
         .toolbar { ToolbarPlaceholder() }
+        .onReceive(timer) { _ in model.refreshEngineStatus() }
     }
 }
 

@@ -7,6 +7,7 @@ NSString *const JTEngineStateDidChangeNotification = @"JTEngineStateDidChangeNot
 - (BOOL)isRunning { return YES; }
 - (BOOL)accessibilityGranted { return YES; }
 - (BOOL)inputMonitoringGranted { return YES; }
+- (NSDictionary *)diagnosticSnapshot { return @{@"devices": @[@{@"running": @YES}], @"eventTap": @YES}; }
 - (void)start {}
 - (void)retryAfterPermissionChange {}
 - (void)reload {}

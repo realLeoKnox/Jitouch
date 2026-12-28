@@ -25,6 +25,7 @@ enum EngineStatus {
     case paused
     case needsPermission(String)
     case stopped
+    case degraded
 
     var title: String {
         switch self {
@@ -32,6 +33,7 @@ enum EngineStatus {
         case .paused: return "Gestures are paused"
         case .needsPermission: return "Permission required"
         case .stopped: return "Gesture engine is stopped"
+        case .degraded: return "Input not ready"
         }
     }
 
@@ -39,6 +41,7 @@ enum EngineStatus {
         switch self {
         case .needsPermission(let detail): return detail
         case .stopped: return "Check permissions, then retry."
+        case .degraded: return "Open Diagnostics, check input devices and event tap, then retry."
         default: return nil
         }
     }
@@ -47,13 +50,13 @@ enum EngineStatus {
         switch self {
         case .active: return .green
         case .paused: return .secondary
-        case .needsPermission, .stopped: return .orange
+        case .needsPermission, .stopped, .degraded: return .orange
         }
     }
 
     var needsAttention: Bool {
         switch self {
-        case .needsPermission, .stopped: return true
+        case .needsPermission, .stopped, .degraded: return true
         default: return false
         }
     }
@@ -99,7 +102,7 @@ final class SettingsModel: ObservableObject {
             newGroups[kind] = loadGroups(kind)
         }
         groups = newGroups
-        status = currentStatus()
+        refreshEngineStatus()
     }
 
     private func loadGroups(_ kind: DeviceKind) -> [AssignmentGroup] {
@@ -137,8 +140,11 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    func refreshEngineStatus() { status = currentStatus() }
+
     private func currentStatus() -> EngineStatus {
         if !store.isEnabled { return .paused }
+        let snapshot = engine.diagnosticSnapshot() ?? [:]
         let accessibility = engine.accessibilityGranted
         let inputMonitoring = engine.inputMonitoringGranted
         if !accessibility && !inputMonitoring {
@@ -147,6 +153,11 @@ final class SettingsModel: ObservableObject {
         if !accessibility { return .needsPermission("Allow Jitouch Modern in Accessibility.") }
         if !inputMonitoring { return .needsPermission("Allow Jitouch Modern in Input Monitoring.") }
         if !engine.isRunning { return .stopped }
+        let devices = snapshot["devices"] as? [[String: Any]] ?? []
+        let someRunning = devices.contains { ($0["running"] as? NSNumber)?.boolValue == true }
+        if !someRunning || (snapshot["eventTap"] as? NSNumber)?.boolValue != true {
+            return .degraded
+        }
         return .active
     }
 
